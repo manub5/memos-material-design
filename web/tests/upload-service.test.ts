@@ -16,6 +16,34 @@ const localFile = (content: string) => ({
 });
 
 describe("chunked attachment uploads", () => {
+  it("waits for in-flight successes before reporting a partial upload failure", async () => {
+    let finish: () => void = () => {};
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    let next = 0;
+    uploadAttachment.mockReset().mockImplementation(async (request) => {
+      if (request.upload.case === "spec") return { uploadId: `id-${next++}`, committedSize: 0n, maxChunkSize: 3 };
+      if (request.upload.value === "id-0") throw new ConnectError("denied", Code.PermissionDenied);
+      await pending;
+      return { committedSize: 1n, attachment };
+    });
+    const completed: string[] = [];
+    let settled = false;
+    const result = uploadService
+      .uploadFiles([localFile("a"), localFile("b")], (_local, uploaded) => {
+        completed.push(uploaded.name);
+      })
+      .catch((error) => {
+        settled = true;
+        return error;
+      });
+    await vi.waitFor(() => expect(uploadAttachment).toHaveBeenCalledTimes(4));
+    expect(settled).toBe(false);
+    finish();
+    await expect(result).resolves.toMatchObject({ code: Code.PermissionDenied });
+    expect(completed).toEqual(["attachments/uploaded"]);
+  });
   beforeEach(() => {
     uploadAttachment.mockImplementation(async (request) => ({
       uploadId: "opaque-id",

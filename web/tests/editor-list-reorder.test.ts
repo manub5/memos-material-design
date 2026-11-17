@@ -9,6 +9,29 @@ function move(source: string, from = 0, target = 1, side: "before" | "after" = "
 
 describe("structural list reorder", () => {
   it.each([
+    ["- red\n- blue\n- ", "- blue\n- red\n- "],
+    ["- red\n- blue\n-", "- blue\n- red\n-"],
+    ["- red\r\n- blue\r\n- \r\n", "- blue\r\n- red\r\n- \r\n"],
+    ["- red\n- blue\n- [ ] \n", "- blue\n- red\n- [ ] \n"],
+  ])("keeps valid empty siblings reorderable in %j", (source, expected) => {
+    expect(identifyListItems(source)).toHaveLength(3);
+    expect(move(source)).toBe(expected);
+  });
+
+  it.each([
+    ["-\n- b", "- b\n-"],
+    ["- \n- b\n", "- b\n- \n"],
+    ["- a\n-\n- b", "-\n- a\n- b"],
+    ["1.\n2. b", "2. b\n1."],
+  ])("moves empty structural items without changing their bytes in %j", (source, expected) => {
+    expect(identifyListItems(source).length).toBeGreaterThanOrEqual(2);
+    expect(move(source)).toBe(expected);
+  });
+
+  it("does not expose a useless move for a single empty item", () => {
+    expect(identifyListItems("- ")).toEqual([]);
+  });
+  it.each([
     ["- a\n- b", "- b\n- a"],
     ["1. a\n2. b\n", "2. b\n1. a\n"],
     ["- [x] a  \r\n- [ ] b\r\n\r\n", "- [ ] b\r\n- [x] a  \r\n\r\n"],
@@ -45,7 +68,6 @@ describe("structural list reorder", () => {
     "> - a\n> - b",
     "    - a\n    - b",
     "ordinary text\nnot a list",
-    "-\n- b",
     "- a\n  ```\n  broken\n- b",
   ])("excludes unsupported or malformed input %j", (source) => {
     expect(identifyListItems(source)).toEqual([]);

@@ -1,12 +1,25 @@
 import { isolateHistory } from "@codemirror/commands";
-import { EditorState, type Extension, Text, Transaction } from "@codemirror/state";
-import { EditorView, GutterMarker, gutter, ViewPlugin, type ViewUpdate } from "@codemirror/view";
+import { EditorState, type Extension, StateEffect, StateField, Text, Transaction } from "@codemirror/state";
 import {
-  createListReorderIndex,
-  type ListReorderIndex,
-  type ListReorderItem,
-  remapListReorderSelection,
-  reorderListItem,
+  Decoration,
+  type DecorationSet,
+  EditorView,
+  GutterMarker,
+  gutter,
+  ViewPlugin,
+  type ViewUpdate,
+  WidgetType,
+} from "@codemirror/view";
+import { pickListDropSlot } from "@/utils/list-drop-slots";
+import "../../MemoContent/list-move.css";
+import {
+  createListMoveIndex,
+  type ListMoveChange,
+  type ListMoveIndex,
+  type ListMoveItem,
+  type ListMoveSlot,
+  moveListItem,
+  remapListMoveSelection,
 } from "./listReorder";
 
 export interface ListReorderLabels {
@@ -14,18 +27,81 @@ export interface ListReorderLabels {
   target: () => string;
 }
 
-const cache = new WeakMap<Text, ListReorderIndex>();
-function index(state: EditorState): ListReorderIndex {
+const cache = new WeakMap<Text, ListMoveIndex>();
+function index(state: EditorState): ListMoveIndex {
   let value = cache.get(state.doc);
   if (!value) {
-    value = createListReorderIndex(state.doc.toString());
+    value = createListMoveIndex(state.doc.toString());
     cache.set(state.doc, value);
   }
   return value;
 }
-function items(state: EditorState): readonly ListReorderItem[] {
+function items(state: EditorState): readonly ListMoveItem[] {
   return index(state).items;
 }
+
+interface Feedback {
+  from: number;
+  to: number;
+  position?: number;
+  side?: "before" | "after";
+  height: number;
+  label: string;
+}
+const showFeedback = StateEffect.define<Feedback | null>();
+class DropSpace extends WidgetType {
+  constructor(
+    readonly height: number,
+    readonly label: string,
+  ) {
+    super();
+  }
+  eq(other: DropSpace) {
+    return this.height === other.height && this.label === other.label;
+  }
+  get estimatedHeight() {
+    return this.height;
+  }
+  toDOM() {
+    const element = document.createElement("div");
+    element.className = "cm-list-reorder-target";
+    element.dataset.listMovePlaceholder = "";
+    element.setAttribute("aria-hidden", "true");
+    element.style.height = `${this.height}px`;
+    element.textContent = this.label;
+    return element;
+  }
+  ignoreEvent() {
+    return true;
+  }
+}
+const feedbackField = StateField.define<DecorationSet>({
+  create: () => Decoration.none,
+  update(value, transaction) {
+    if (transaction.docChanged || transaction.state.readOnly || !transaction.state.facet(EditorView.editable)) return Decoration.none;
+    for (const effect of transaction.effects)
+      if (effect.is(showFeedback)) {
+        const feedback = effect.value;
+        if (!feedback) return Decoration.none;
+        const ranges = [];
+        const doc = transaction.state.doc;
+        for (let line = doc.lineAt(feedback.from).number; line <= doc.lineAt(Math.max(feedback.from, feedback.to - 1)).number; line++) {
+          ranges.push(Decoration.line({ class: "cm-list-move-source" }).range(doc.line(line).from));
+        }
+        if (feedback.position !== undefined)
+          ranges.push(
+            Decoration.widget({
+              widget: new DropSpace(feedback.height, feedback.label),
+              block: true,
+              side: feedback.side === "after" ? 1 : -1,
+            }).range(feedback.position),
+          );
+        return Decoration.set(ranges, true);
+      }
+    return value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 function editable(view: EditorView): boolean {
   return !view.state.readOnly && view.state.facet(EditorView.editable);
 }
@@ -57,6 +133,7 @@ class Handle extends GutterMarker {
 /** Dedicated gutter handles: document mutations only happen once on a valid drop. */
 export function listReorderExtension(labels: ListReorderLabels): Extension {
   return [
+    feedbackField,
     gutter({
       class: "cm-list-reorder-gutter",
       lineMarker(view, line) {
@@ -79,17 +156,21 @@ export function listReorderExtension(labels: ListReorderLabels): Extension {
           y: number;
           active: boolean;
           state: EditorState;
-          index: ListReorderIndex;
-          validated: Map<string, boolean>;
+          index: ListMoveIndex;
+          validated: Map<string, ListMoveChange | null>;
         } | null = null;
-        destination: { from: number; side: "before" | "after" } | null = null;
+        destination: ListMoveSlot | null = null;
         indicator: HTMLDivElement;
+        feedback: Feedback | null = null;
         frame = 0;
         lastY = 0;
+        lastX = 0;
         constructor(readonly view: EditorView) {
           this.indicator = view.dom.ownerDocument.createElement("div");
-          this.indicator.className = "cm-list-reorder-target";
-          this.indicator.setAttribute("role", "status");
+          this.indicator.className = "list-move-ghost";
+          this.indicator.dataset.listMoveGhost = "";
+          this.indicator.setAttribute("aria-hidden", "true");
+          this.indicator.inert = true;
           view.dom.addEventListener("pointerdown", this.down);
         }
         down = (event: PointerEvent) => {
@@ -110,7 +191,7 @@ export function listReorderExtension(labels: ListReorderLabels): Extension {
             validated: new Map(),
           };
           try {
-            handle.setPointerCapture(event.pointerId);
+            this.view.dom.setPointerCapture(event.pointerId);
           } catch {
             this.cancel();
             return;
@@ -120,86 +201,93 @@ export function listReorderExtension(labels: ListReorderLabels): Extension {
           doc.addEventListener("pointerup", this.up);
           doc.addEventListener("pointercancel", this.pointerCancel);
           doc.addEventListener("keydown", this.key, true);
-          handle.addEventListener("lostpointercapture", this.pointerCancel);
+          this.view.dom.addEventListener("lostpointercapture", this.pointerCancel);
+          this.view.dom.ownerDocument.defaultView?.addEventListener("blur", this.blur);
         };
         move = (event: PointerEvent) => {
           const drag = this.drag;
           if (!drag || event.pointerId !== drag.id) return;
           event.preventDefault();
           this.lastY = event.clientY;
+          this.lastX = event.clientX;
           if (!drag.active && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
           drag.active = true;
           drag.handle.setAttribute("aria-pressed", "true");
+          this.indicator.textContent = drag.state.doc.sliceString(drag.from, items(drag.state).find((item) => item.from === drag.from)!.to);
+          this.indicator.style.left = `${Math.max(8, Math.min(event.clientX + 18, window.innerWidth - 320))}px`;
+          this.indicator.style.top = `${Math.max(8, Math.min(event.clientY + 18, window.innerHeight - 130))}px`;
+          if (!this.indicator.isConnected) this.view.dom.ownerDocument.body.append(this.indicator);
           this.measureTarget();
           if (!this.frame) this.frame = requestAnimationFrame(this.scroll);
         };
         measureTarget() {
           const drag = this.drag;
           if (!drag) return;
-          const source = items(drag.state).find((entry) => entry.from === drag.from);
-          const group = items(drag.state).filter((entry) => entry.listFrom === source?.listFrom);
-          // CodeMirror virtualizes long documents. Boundary lines need not be
-          // rendered; measured/estimated block geometry still bounds the list.
+          const source = items(drag.state).find((entry) => entry.from === drag.from)!;
+          const widget = this.view.dom.querySelector<HTMLElement>(".cm-list-reorder-target");
+          const widgetRect = widget?.getBoundingClientRect();
+          const scroller = this.view.scrollDOM.getBoundingClientRect();
+          if (
+            this.destination &&
+            widgetRect?.height &&
+            this.lastY >= widgetRect.top &&
+            this.lastY <= widgetRect.bottom &&
+            this.lastX >= scroller.left &&
+            this.lastX <= scroller.right
+          )
+            return;
+          const height = widgetRect?.height ?? 0;
+          const widgetPosition = this.feedback?.position;
           const bounds = (pos: number) => {
             const coords = this.view.coordsAtPos(pos);
-            if (coords) return coords;
             const block = this.view.lineBlockAt(pos);
-            return { top: this.view.documentTop + block.top, bottom: this.view.documentTop + block.bottom };
+            const raw = coords ?? { top: this.view.documentTop + block.top, bottom: this.view.documentTop + block.bottom };
+            const shift =
+              height &&
+              widgetPosition !== undefined &&
+              (pos > widgetPosition || (pos === widgetPosition && this.feedback?.side === "before"))
+                ? height
+                : 0;
+            return { top: raw.top - shift, bottom: raw.bottom - shift };
           };
-          const groupStart = group[0] && bounds(group[0].from);
-          const groupEnd = group.at(-1) && bounds(group.at(-1)!.to);
-          const margin = groupStart ? (groupStart.bottom - groupStart.top) / 2 : 0;
-          if (!groupStart || !groupEnd || this.lastY < groupStart.top - margin || this.lastY > groupEnd.bottom + margin) {
-            this.destination = null;
-            this.indicator.remove();
-            return;
+          const neutralY = height && widgetRect && this.lastY > widgetRect.bottom ? this.lastY - height : this.lastY;
+          const sourceBounds = { top: bounds(source.from).top, bottom: bounds(source.to).bottom };
+          const entries = drag.index.slots
+            .filter((slot) => (!source.depth || slot.listFrom === source.listFrom) && !(slot.from > source.from && slot.from < source.to))
+            .map((slot) => ({ slot, y: slot.side === "before" ? bounds(slot.from).top : bounds(slot.to).bottom }))
+            .sort((a, b) => a.y - b.y);
+          const groups: (typeof entries)[] = [];
+          for (const entry of entries) {
+            if (groups.length && Math.abs(groups.at(-1)![0].y - entry.y) < 1) groups.at(-1)!.push(entry);
+            else groups.push([entry]);
           }
-          // A hit on the source subtree or another list is not a sibling target.
-          // Do not silently snap those drops back into the source list.
-          const hovered = items(drag.state)
-            .filter((entry) => {
-              const start = bounds(entry.from);
-              const end = bounds(entry.to);
-              return start && end && this.lastY >= start.top && this.lastY <= end.bottom;
-            })
-            .sort((a, b) => a.to - a.from - (b.to - b.from))[0];
-          const sourceStart = source && bounds(source.from);
-          const sourceEnd = source && bounds(source.to);
-          if (
-            (hovered && hovered.listFrom !== source?.listFrom) ||
-            (sourceStart && sourceEnd && this.lastY >= sourceStart.top && this.lastY <= sourceEnd.bottom)
-          ) {
-            this.destination = null;
-            this.indicator.remove();
-            return;
+          const rect = this.view.scrollDOM.getBoundingClientRect();
+          const bands = groups.map((group, i) => ({
+            id: group[0].slot.id,
+            left: rect.left ?? -Infinity,
+            right: rect.right ?? Infinity,
+            top: i ? (groups[i - 1][0].y + group[0].y) / 2 : group[0].y - 24,
+            bottom: i < groups.length - 1 ? (group[0].y + groups[i + 1][0].y) / 2 : group[0].y + 24,
+          }));
+          const targetId =
+            neutralY >= sourceBounds.top && neutralY <= sourceBounds.bottom ? null : pickListDropSlot(bands, this.lastX, neutralY);
+          const candidates = groups.find((group) => group[0].slot.id === targetId);
+          const target = candidates?.find(({ slot }) => {
+            if (!drag.validated.has(slot.id)) drag.validated.set(slot.id, moveListItem(drag.index.source, drag.from, slot.id, drag.index));
+            return drag.validated.get(slot.id);
+          });
+          this.destination = target?.slot ?? null;
+          const next: Feedback = {
+            from: source.from,
+            to: source.to,
+            height: Math.min(120, Math.max(40, sourceBounds.bottom - sourceBounds.top)),
+            label: labels.target(),
+            ...(target ? { position: target.slot.side === "before" ? target.slot.from : target.slot.to, side: target.slot.side } : {}),
+          };
+          if (!this.feedback || this.feedback.position !== next.position || this.feedback.side !== next.side) {
+            this.feedback = next;
+            this.view.dispatch({ effects: showFeedback.of(next) });
           }
-          const siblings = items(drag.state).filter((entry) => entry.listFrom === source?.listFrom && entry.from !== drag.from);
-          let closest: { item: ListReorderItem; top: number; bottom: number; distance: number } | null = null;
-          for (const item of siblings) {
-            const start = bounds(item.from);
-            const end = bounds(item.to);
-            const distance = Math.min(Math.abs(this.lastY - start.top), Math.abs(this.lastY - end.bottom));
-            if (!closest || distance < closest.distance) closest = { item, top: start.top, bottom: end.bottom, distance };
-          }
-          if (!closest) {
-            this.destination = null;
-            this.indicator.remove();
-            return;
-          }
-          const side = this.lastY < (closest.top + closest.bottom) / 2 ? "before" : "after";
-          this.destination = { from: closest.item.from, side };
-          const key = `${closest.item.from}:${side}`;
-          if (!drag.validated.has(key)) {
-            drag.validated.set(key, !!reorderListItem(drag.index.source, drag.from, closest.item.from, side, drag.index));
-          }
-          if (!drag.validated.get(key)) {
-            this.destination = null;
-            this.indicator.remove();
-            return;
-          }
-          this.indicator.textContent = labels.target();
-          this.indicator.style.top = `${(side === "before" ? closest.top : closest.bottom) - this.view.dom.getBoundingClientRect().top}px`;
-          if (!this.indicator.isConnected) this.view.dom.append(this.indicator);
         }
         scroll = () => {
           this.frame = 0;
@@ -222,10 +310,13 @@ export function listReorderExtension(labels: ListReorderLabels): Extension {
         up = (event: PointerEvent) => {
           const drag = this.drag;
           if (!drag || event.pointerId !== drag.id) return;
+          this.lastY = event.clientY;
+          this.lastX = event.clientX;
+          if (drag.active) this.measureTarget();
           const destination = this.destination;
           const change =
             drag.active && destination && editable(this.view) && this.view.state.doc === drag.state.doc
-              ? reorderListItem(drag.state.doc.toString(), drag.from, destination.from, destination.side)
+              ? moveListItem(drag.state.doc.toString(), drag.from, destination.id)
               : null;
           this.cancel();
           if (change)
@@ -233,7 +324,7 @@ export function listReorderExtension(labels: ListReorderLabels): Extension {
               // The operation uses CM's canonical LF offsets. A Text insertion
               // also works when the state's serialized separator is CRLF.
               changes: { ...change, insert: Text.of(change.insert.split("\n")) },
-              selection: remapListReorderSelection(this.view.state.selection, change),
+              selection: remapListMoveSelection(this.view.state.selection, change),
               annotations: [Transaction.userEvent.of("move.list"), isolateHistory.of("full")],
             });
         };
@@ -247,11 +338,16 @@ export function listReorderExtension(labels: ListReorderLabels): Extension {
             this.cancel();
           }
         };
-        cancel() {
+        blur = () => this.cancel();
+        cancel(clear = true) {
           const drag = this.drag;
           this.drag = null;
           this.destination = null;
           this.indicator.remove();
+          if (this.feedback) {
+            this.feedback = null;
+            if (clear) this.view.dispatch({ effects: showFeedback.of(null) });
+          }
           cancelAnimationFrame(this.frame);
           this.frame = 0;
           const doc = this.view.dom.ownerDocument;
@@ -259,21 +355,23 @@ export function listReorderExtension(labels: ListReorderLabels): Extension {
           doc.removeEventListener("pointerup", this.up);
           doc.removeEventListener("pointercancel", this.pointerCancel);
           doc.removeEventListener("keydown", this.key, true);
+          this.view.dom.ownerDocument.defaultView?.removeEventListener("blur", this.blur);
           if (drag) {
-            drag.handle.removeEventListener("lostpointercapture", this.pointerCancel);
+            this.view.dom.removeEventListener("lostpointercapture", this.pointerCancel);
             drag.handle.setAttribute("aria-pressed", "false");
             try {
-              drag.handle.releasePointerCapture(drag.id);
+              this.view.dom.releasePointerCapture(drag.id);
             } catch {
               /* Capture may already have been released by the browser. */
             }
           }
         }
         update(update: ViewUpdate) {
-          if (update.docChanged || !editable(this.view)) this.cancel();
+          if (update.docChanged || !editable(this.view)) this.cancel(false);
         }
         destroy() {
-          this.cancel();
+          this.cancel(false);
+          this.view.dom.querySelector(".cm-list-reorder-target")?.remove();
           this.view.dom.removeEventListener("pointerdown", this.down);
         }
       },

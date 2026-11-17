@@ -8,7 +8,7 @@ import { EditorProvider, useEditorContext } from "@/components/MemoEditor/state"
 import type { EditorController } from "@/components/MemoEditor/types/editorController";
 import { AttachmentSchema } from "@/types/proto/api/attachment_service_pb";
 
-import { type Location, LocationSchema, Visibility } from "@/types/proto/api/memo_service_pb";
+import { type Location, LocationSchema, MemoSchema, Visibility } from "@/types/proto/api/memo_service_pb";
 
 const editorRef = { current: null } as RefObject<EditorController | null>;
 let getEditorState: ReturnType<typeof useEditorContext>["getState"];
@@ -36,6 +36,26 @@ function Probe({
 }
 
 describe("useMemoInit", () => {
+  it("restores an edit with its old baseline rather than rebasing it on the latest memo", () => {
+    const memo = create(MemoSchema, { name: "memos/a", content: "new remote content", visibility: Visibility.PRIVATE });
+    cacheService.saveNow(cacheService.key("users/steven", "memo-edit:memos/a"), {
+      content: "",
+      originalContent: "original",
+      attachments: [],
+      visibility: Visibility.PRIVATE,
+    });
+    function Edit() {
+      getEditorState = useEditorContext().getState;
+      useMemoInit({ editorRef, memo, username: "users/steven" });
+      return null;
+    }
+    render(
+      <EditorProvider>
+        <Edit />
+      </EditorProvider>,
+    );
+    expect(getEditorState()).toMatchObject({ content: "", originalContent: "original" });
+  });
   beforeEach(() => {
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", {

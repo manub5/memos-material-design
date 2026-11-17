@@ -1,5 +1,6 @@
 import { create } from "@bufbuild/protobuf";
 import { FieldMaskSchema, timestampDate, timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError } from "@connectrpc/connect";
 import { isEqual } from "lodash-es";
 import { getEditorReferenceRelations } from "@/components/MemoMetadata/Relation/relationHelpers";
 import { memoServiceClient } from "@/connect";
@@ -8,7 +9,7 @@ import { AttachmentSchema } from "@/types/proto/api/attachment_service_pb";
 import type { Memo } from "@/types/proto/api/memo_service_pb";
 import { MemoSchema } from "@/types/proto/api/memo_service_pb";
 import type { EditorState } from "../state";
-import { uploadService } from "./uploadService";
+import { type OnFileUploaded, uploadService } from "./uploadService";
 
 /**
  * Converts attachments to reference format for API requests.
@@ -26,10 +27,9 @@ function buildUpdateMask(
   const mask = new Set<string>();
   const patch: Partial<Memo> = {
     name: prevMemo.name,
-    content: state.content,
   };
 
-  if (!isEqual(state.content, prevMemo.content)) {
+  if (state.content !== state.originalContent) {
     mask.add("content");
     patch.content = state.content;
   }
@@ -91,14 +91,18 @@ export const memoService = {
       memoName?: string;
       parentMemoName?: string;
       space?: string;
+      onFileUploaded?: OnFileUploaded;
     },
   ): Promise<{ memoName: string; hasChanges: boolean; moved?: boolean }> {
     // 1. Upload local files first
-    const newAttachments = await uploadService.uploadFiles(state.localFiles);
+    const newAttachments = await uploadService.uploadFiles(state.localFiles, options.onFileUploaded);
     const allAttachments = [...state.metadata.attachments, ...newAttachments];
 
     // 2. Update existing memo
     if (options.memoName) {
+      if (state.originalContent === undefined) {
+        throw new ConnectError("Reopen the memo before saving: its original content is unavailable", Code.FailedPrecondition);
+      }
       const prevMemo = await memoServiceClient.getMemo({ name: options.memoName });
       const { mask, patch } = buildUpdateMask(prevMemo, state, allAttachments);
 
@@ -109,6 +113,7 @@ export const memoService = {
       const memo = await memoServiceClient.updateMemo({
         memo: create(MemoSchema, patch as Record<string, unknown>),
         updateMask: create(FieldMaskSchema, { paths: Array.from(mask) }),
+        expectedContent: mask.has("content") ? state.originalContent : undefined,
       });
       return { memoName: memo.name, hasChanges: true, moved: mask.has("space") };
     }
@@ -140,9 +145,10 @@ export const memoService = {
    * request). Returns only the fields the reducer's INIT_MEMO case consumes —
    * UI state (mode, loading flags, …) is owned by the reducer, not by memos.
    */
-  fromMemo(memo: Memo): Pick<EditorState, "content" | "metadata" | "timestamps"> {
+  fromMemo(memo: Memo): Pick<EditorState, "content" | "originalContent" | "metadata" | "timestamps"> {
     return {
       content: memo.content,
+      originalContent: memo.content,
       metadata: {
         visibility: memo.visibility,
         space: memo.space || undefined,

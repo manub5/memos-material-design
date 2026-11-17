@@ -347,6 +347,11 @@ func (s *APIService) UpdateMemo(ctx context.Context, request *apipb.UpdateMemoRe
 	for _, path := range request.UpdateMask.Paths {
 		updatePaths[path] = true
 	}
+	if request.ExpectedContent != nil {
+		if !updatePaths["content"] {
+			return nil, status.Errorf(codes.InvalidArgument, "expected_content requires content in update_mask")
+		}
+	}
 	lifecycleOnly := updatePaths["space"]
 	for path := range updatePaths {
 		if path != "space" && path != "visibility" {
@@ -502,7 +507,7 @@ func (s *APIService) UpdateMemo(ctx context.Context, request *apipb.UpdateMemoRe
 		if relationsUpdated {
 			relations = &preparedRelations
 		}
-		if err := s.applyMemoMutation(ctx, memo, preparedAttachments, update, requiredAttachmentIDs, relations); err != nil {
+		if err := s.applyMemoMutation(ctx, memo, preparedAttachments, update, requiredAttachmentIDs, relations, request.ExpectedContent); err != nil {
 			return nil, err
 		}
 	} else if err = s.Store.UpdateMemo(ctx, update); err != nil {

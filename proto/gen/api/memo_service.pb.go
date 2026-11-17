@@ -701,9 +701,13 @@ type UpdateMemoRequest struct {
 	// Required. The fields to update. Supported paths: content, visibility,
 	// space, pinned, state, create_time, update_time, location, attachments,
 	// relations, color.
-	UpdateMask    *fieldmaskpb.FieldMask `protobuf:"bytes,2,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	UpdateMask *fieldmaskpb.FieldMask `protobuf:"bytes,2,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
+	// Optional. The content originally loaded by the editor. If present, the
+	// update mask must include content and the stored content must still match.
+	// An empty string is a real precondition; omission preserves legacy behavior.
+	ExpectedContent *string `protobuf:"bytes,3,opt,name=expected_content,json=expectedContent,proto3,oneof" json:"expected_content,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *UpdateMemoRequest) Reset() {
@@ -748,6 +752,13 @@ func (x *UpdateMemoRequest) GetUpdateMask() *fieldmaskpb.FieldMask {
 		return x.UpdateMask
 	}
 	return nil
+}
+
+func (x *UpdateMemoRequest) GetExpectedContent() string {
+	if x != nil && x.ExpectedContent != nil {
+		return *x.ExpectedContent
+	}
+	return ""
 }
 
 // Request message for MemoService.MoveMemo.
@@ -2618,11 +2629,13 @@ const file_api_memo_service_proto_rawDesc = "" +
 	"\x0ememos.api/MemoR\x04name\"[\n" +
 	"\x11CreateMemoRequest\x12(\n" +
 	"\x04memo\x18\x01 \x01(\v2\x0f.memos.api.MemoB\x03\xe0A\x02R\x04memo\x12\x1c\n" +
-	"\amemo_id\x18\x02 \x01(\tB\x03\xe0A\x01R\x06memoId\"\x7f\n" +
+	"\amemo_id\x18\x02 \x01(\tB\x03\xe0A\x01R\x06memoId\"\xc9\x01\n" +
 	"\x11UpdateMemoRequest\x12(\n" +
 	"\x04memo\x18\x01 \x01(\v2\x0f.memos.api.MemoB\x03\xe0A\x02R\x04memo\x12@\n" +
 	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskB\x03\xe0A\x02R\n" +
-	"updateMask\"\x81\x01\n" +
+	"updateMask\x123\n" +
+	"\x10expected_content\x18\x03 \x01(\tB\x03\xe0A\x01H\x00R\x0fexpectedContent\x88\x01\x01B\x13\n" +
+	"\x11_expected_content\"\x81\x01\n" +
 	"\x0fMoveMemoRequest\x12\x17\n" +
 	"\x04name\x18\x01 \x01(\tB\x03\xe0A\x02R\x04name\x12 \n" +
 	"\x06before\x18\x02 \x01(\tB\x03\xe0A\x01H\x00R\x06before\x88\x01\x01\x12\x1e\n" +
@@ -2953,6 +2966,7 @@ func file_api_memo_service_proto_init() {
 	file_api_attachment_service_proto_init()
 	file_api_common_proto_init()
 	file_api_memo_service_proto_msgTypes[0].OneofWrappers = []any{}
+	file_api_memo_service_proto_msgTypes[5].OneofWrappers = []any{}
 	file_api_memo_service_proto_msgTypes[6].OneofWrappers = []any{}
 	file_api_memo_service_proto_msgTypes[25].OneofWrappers = []any{}
 	type x struct{}

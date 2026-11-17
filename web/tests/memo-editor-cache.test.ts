@@ -6,6 +6,11 @@ import { AttachmentSchema, MotionMediaFamily, MotionMediaRole, MotionMediaSchema
 import { LocationSchema, Visibility } from "@/types/proto/api/memo_service_pb";
 
 describe("memo editor cache", () => {
+  it("preserves an intentional empty edit and its original content", () => {
+    const key = cacheService.key("users/a", "memo-edit:memos/a");
+    cacheService.saveNow(key, { content: "", originalContent: "original", attachments: [] });
+    expect(cacheService.loadDraft(key)).toMatchObject({ content: "", originalContent: "original" });
+  });
   beforeEach(() => {
     const storage = new Map<string, string>();
     vi.stubGlobal("localStorage", {

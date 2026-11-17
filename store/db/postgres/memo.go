@@ -320,7 +320,9 @@ func (d *DB) MoveMemo(ctx context.Context, move *store.MoveMemo) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := store.MoveMemoInTransaction(ctx, tx, store.MemoOrderPostgres, move); err != nil {
+	var readArgs []any
+	predicate := postgresMemoAccessPredicate(&store.MemoAccessScope{UserID: &move.ActorID, AllowPublic: true, AllowProtected: true}, "m", "order_member", &readArgs)
+	if err := store.MoveMemoInTransaction(ctx, tx, store.MemoOrderPostgres, move, predicate, readArgs); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -1,6 +1,8 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { ListReorderContext } from "@/components/MemoContent/ListReorderContext";
 import { TaskListItem } from "@/components/MemoContent/TaskListItem";
+import { createListMoveIndex } from "@/utils/list-move";
 
 // Regression test for usememos/memos#6143 ("Check all tasks not working").
 //
@@ -34,6 +36,32 @@ vi.mock("@/components/MemoView/MemoViewContext", () => ({
 }));
 
 describe("<TaskListItem /> check-all regression (#6143)", () => {
+  it("disables task writes while the rendered list is being saved", () => {
+    render(
+      <ListReorderContext.Provider value={{ index: createListMoveIndex("- [ ] task one"), pending: true }}>
+        <TaskListItem />
+      </ListReorderContext.Provider>,
+    );
+    expect(screen.getByRole("checkbox")).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("checks a task with the exact content precondition", () => {
+    mockUpdateMemo.mockClear();
+    render(
+      <div data-memo-content>
+        <ul>
+          <li className="task-list-item">
+            <TaskListItem />
+          </li>
+        </ul>
+      </div>,
+    );
+    fireEvent.click(screen.getByRole("checkbox"));
+    expect(mockUpdateMemo.mock.calls[0][0]).toMatchObject({
+      expectedContent: "- [ ] task one",
+      update: { name: "memos/1", content: "- [x] task one" },
+    });
+  });
   it("reflects checked=true arriving after mounting unchecked (Check all tasks)", () => {
     // remark-gfm renders `- [ ]` with `checked` undefined.
     const { rerender } = render(<TaskListItem checked={undefined} node={undefined} />);

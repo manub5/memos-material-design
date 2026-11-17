@@ -411,6 +411,11 @@ message UpdateMemoRequest {
   // space, pinned, state, create_time, update_time, location, attachments,
   // relations, color.
   google.protobuf.FieldMask update_mask = 2 [(google.api.field_behavior) = REQUIRED];
+
+  // Optional. The content originally loaded by the editor. If present, the
+  // update mask must include content and the stored content must still match.
+  // An empty string is a real precondition; omission preserves legacy behavior.
+  optional string expected_content = 3 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Request message for MemoService.MoveMemo.

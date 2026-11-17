@@ -313,7 +313,9 @@ func (d *DB) MoveMemo(ctx context.Context, move *store.MoveMemo) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if err := store.MoveMemoInTransaction(ctx, tx, store.MemoOrderSQLite, move); err != nil {
+	var readArgs []any
+	predicate := sqliteMemoAccessPredicate(&store.MemoAccessScope{UserID: &move.ActorID, AllowPublic: true, AllowProtected: true}, "m", "order_member", &readArgs)
+	if err := store.MoveMemoInTransaction(ctx, tx, store.MemoOrderSQLite, move, predicate, readArgs); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -336,6 +338,9 @@ func (d *DB) DeleteMemo(ctx context.Context, delete *store.DeleteMemo) error {
 
 	if _, err := tx.ExecContext(ctx, "DELETE FROM `memo` WHERE `id` = ?", delete.ID); err != nil {
 		return errors.Wrap(err, "failed to delete memo")
+	}
+	if _, err := tx.ExecContext(ctx, "DELETE FROM memo_order WHERE memo_id = ?", delete.ID); err != nil {
+		return errors.Wrap(err, "failed to delete memo order")
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM `reaction` WHERE `memo_id` = ?", delete.ID); err != nil {
 		return errors.Wrap(err, "failed to delete memo reactions")

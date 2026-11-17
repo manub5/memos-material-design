@@ -2,22 +2,25 @@ import { fromJson, type JsonValue, toJson } from "@bufbuild/protobuf";
 import type { Attachment } from "@/types/proto/api/attachment_service_pb";
 import { AttachmentSchema } from "@/types/proto/api/attachment_service_pb";
 
-import { type Location, LocationSchema, Visibility } from "@/types/proto/api/memo_service_pb";
+import { type Location, LocationSchema, type MemoRelation, MemoRelationSchema, Visibility } from "@/types/proto/api/memo_service_pb";
 
 export const CACHE_DEBOUNCE_DELAY = 500;
 
 const pendingSaves = new Map<string, number>();
 const cursors = new Map<string, number>();
 const STRUCTURED_CACHE_ENTRY_KIND = "memos.editor-cache";
-const STRUCTURED_CACHE_ENTRY_VERSION = 3;
+const STRUCTURED_CACHE_ENTRY_VERSION = 4;
 
 export interface EditorDraft {
   content: string;
+  originalContent?: string;
   attachments: Attachment[];
   space?: string;
   visibility?: Visibility;
   /** Undefined for legacy drafts; null explicitly remembers a removed location. */
   location?: Location | null;
+  relations?: MemoRelation[];
+  timestamps?: { createTime?: Date; updateTime?: Date };
 }
 
 function deserializeDraft(raw: string): EditorDraft {
@@ -30,13 +33,16 @@ function deserializeDraft(raw: string): EditorDraft {
       location?: unknown;
       space?: unknown;
       visibility?: unknown;
+      originalContent?: unknown;
+      relations?: unknown;
+      timestamps?: { createTime?: unknown; updateTime?: unknown };
     };
     if (parsed.kind === STRUCTURED_CACHE_ENTRY_KIND && parsed.version === 1 && typeof parsed.content === "string") {
       return { content: parsed.content, attachments: [] };
     }
     if (
       parsed.kind === STRUCTURED_CACHE_ENTRY_KIND &&
-      (parsed.version === 2 || parsed.version === STRUCTURED_CACHE_ENTRY_VERSION) &&
+      (parsed.version === 2 || parsed.version === 3 || parsed.version === STRUCTURED_CACHE_ENTRY_VERSION) &&
       typeof parsed.content === "string"
     ) {
       const attachments = Array.isArray(parsed.attachments)
@@ -49,7 +55,7 @@ function deserializeDraft(raw: string): EditorDraft {
           })
         : [];
       let location: Location | null | undefined;
-      if (parsed.version === STRUCTURED_CACHE_ENTRY_VERSION) {
+      if (parsed.version === 3 || parsed.version === STRUCTURED_CACHE_ENTRY_VERSION) {
         location = null;
         if (parsed.location) {
           try {
@@ -65,7 +71,29 @@ function deserializeDraft(raw: string): EditorDraft {
       )
         ? (parsed.visibility as Visibility)
         : undefined;
-      return { content: parsed.content, attachments, ...(location !== undefined ? { location } : {}), space, visibility };
+      const date = (value: unknown): Date | undefined =>
+        typeof value === "string" && Number.isFinite(Date.parse(value)) ? new Date(value) : undefined;
+      const relations = Array.isArray(parsed.relations)
+        ? parsed.relations.flatMap((value) => {
+            try {
+              return [fromJson(MemoRelationSchema, value as JsonValue, { ignoreUnknownFields: true })];
+            } catch {
+              return [];
+            }
+          })
+        : undefined;
+      return {
+        content: parsed.content,
+        attachments,
+        ...(location !== undefined ? { location } : {}),
+        space,
+        visibility,
+        originalContent: typeof parsed.originalContent === "string" ? parsed.originalContent : undefined,
+        relations,
+        timestamps: parsed.timestamps
+          ? { createTime: date(parsed.timestamps.createTime), updateTime: date(parsed.timestamps.updateTime) }
+          : undefined,
+      };
     }
   } catch {
     // Drafts have historically been stored as raw markdown strings.
@@ -74,7 +102,16 @@ function deserializeDraft(raw: string): EditorDraft {
   return { content: raw, attachments: [] };
 }
 
-function serializeDraft({ content, attachments, location, space, visibility }: EditorDraft): string {
+function serializeDraft({
+  content,
+  originalContent,
+  attachments,
+  location,
+  space,
+  visibility,
+  relations,
+  timestamps,
+}: EditorDraft): string {
   return JSON.stringify({
     kind: STRUCTURED_CACHE_ENTRY_KIND,
     version: STRUCTURED_CACHE_ENTRY_VERSION,
@@ -82,12 +119,15 @@ function serializeDraft({ content, attachments, location, space, visibility }: E
     space,
     visibility,
     content,
+    originalContent,
+    relations: relations?.map((relation) => toJson(MemoRelationSchema, relation)),
+    timestamps,
     attachments: attachments.map((attachment) => toJson(AttachmentSchema, attachment)),
   });
 }
 
 function writeEntry(key: string, draft: EditorDraft): void {
-  if (draft.content.trim() || draft.attachments.length > 0 || draft.space) {
+  if (draft.originalContent !== undefined || draft.content.trim() || draft.attachments.length > 0 || draft.space) {
     localStorage.setItem(key, serializeDraft(draft));
   } else {
     localStorage.removeItem(key);
@@ -95,6 +135,7 @@ function writeEntry(key: string, draft: EditorDraft): void {
 }
 
 export const cacheService = {
+  editKey: (username: string, memoName: string): string => cacheService.key(username, `memo-edit:${memoName}`),
   key: (username: string, cacheKey?: string): string => {
     return `${username}-${cacheKey || ""}`;
   },

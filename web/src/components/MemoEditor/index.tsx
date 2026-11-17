@@ -99,7 +99,9 @@ const MemoEditorImpl: React.FC<MemoEditorProps> = ({
 
   // Get default visibility from user settings
   const defaultVisibility = userGeneralSetting?.memoVisibility ? convertVisibilityFromString(userGeneralSetting.memoVisibility) : undefined;
-  const editorCacheKey = cacheService.key(currentUser?.name ?? "", cacheKey);
+  const editorCacheKey = memo
+    ? cacheService.editKey(currentUser?.name ?? "", memo.name)
+    : cacheService.key(currentUser?.name ?? "", cacheKey);
 
   const { isInitialized } = useMemoInit({
     editorRef,
@@ -112,14 +114,13 @@ const MemoEditorImpl: React.FC<MemoEditorProps> = ({
     defaultLocation,
     canChooseSpace,
   });
-  const isDraftCacheEnabled = !memo;
 
   useEffect(() => {
     onSavingChange?.(isSaving);
   }, [isSaving, onSavingChange]);
 
   // Auto-save content to localStorage (subscribes to the store internally).
-  const { discardDraft } = useAutoSave(currentUser?.name ?? "", cacheKey, isInitialized && isDraftCacheEnabled);
+  const { discardDraft } = useAutoSave(currentUser?.name ?? "", cacheKey, isInitialized, memo?.name);
 
   const { containerRef: editorContainerRef, placeholderHeight } = useFocusMode(isFocusMode);
 
@@ -251,9 +252,10 @@ const MemoEditorImpl: React.FC<MemoEditorProps> = ({
   };
 
   const handleCancel = useCallback(() => {
+    if (memo) discardDraft();
     rememberCursor();
     onCancel?.();
-  }, [onCancel, rememberCursor]);
+  }, [onCancel, rememberCursor, memo, discardDraft]);
 
   const handleToggleFormattingToolbar = useCallback(() => {
     setFormattingToolbarVisible((visible) => !visible);

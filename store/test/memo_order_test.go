@@ -13,6 +13,70 @@ import (
 	"github.com/usememos/memos/store"
 )
 
+func TestMoveMemoSkipsUnreadableAnchors(t *testing.T) {
+	for _, visibility := range []store.Visibility{store.SpaceAudience, store.Private, store.Public, store.Protected} {
+		t.Run(string(visibility), func(t *testing.T) {
+			ctx := context.Background()
+			ts := NewTestingStore(ctx, t)
+			defer ts.Close()
+			owner, err := createTestingHostUser(ctx, ts)
+			require.NoError(t, err)
+			other, err := ts.CreateUser(ctx, &store.User{Username: "space-other", Role: store.RoleUser, PasswordHash: "hash"})
+			require.NoError(t, err)
+			space, err := ts.CreateSpace(ctx, &store.Space{UID: "order-space", Title: "Order"}, owner.ID)
+			require.NoError(t, err)
+			_, err = createSpaceMemberForTest(ctx, ts, &store.SpaceMember{SpaceID: space.ID, UserID: other.ID, Role: store.SpaceMemberRoleAdmin}, owner.ID)
+			require.NoError(t, err)
+			var memos []*store.Memo
+			for index, uid := range []string{"a", "x", "b", "c"} {
+				memo := &store.Memo{UID: "visible-order-" + uid, CreatorID: owner.ID, Visibility: store.Private}
+				if uid == "x" {
+					memo.SpaceID = &space.ID
+					memo.Visibility = visibility
+				}
+				memo, err = ts.CreateMemo(ctx, memo)
+				require.NoError(t, err)
+				_, err = ts.GetDriver().GetDB().ExecContext(ctx, orderRankUpdateQuery(), int64((index+1)*1024), memo.ID)
+				require.NoError(t, err)
+				memos = append(memos, memo)
+			}
+			require.NoError(t, ts.DeleteSpaceMember(ctx, &store.DeleteSpaceMember{SpaceID: space.ID, UserID: owner.ID}, owner.ID))
+			move := &store.MoveMemo{ActorID: owner.ID, UID: memos[3].UID, Before: &memos[0].UID, After: &memos[2].UID}
+			err = ts.MoveMemo(ctx, move)
+			if visibility != store.SpaceAudience {
+				require.ErrorIs(t, err, store.ErrMemoOrderConflict, "a readable Space-assigned memo still separates the anchors")
+				return
+			}
+			require.NoError(t, err, "an unreadable SPACE memo must not separate visible anchors")
+			ordered, err := ts.ListMemos(ctx, &store.FindMemo{CreatorID: &owner.ID, OrderByManual: true, Access: &store.MemoAccessScope{UserID: &owner.ID, AllowPublic: true, AllowProtected: true}})
+			require.NoError(t, err)
+			var uids []string
+			for _, memo := range ordered {
+				uids = append(uids, memo.UID)
+			}
+			require.Equal(t, []string{memos[0].UID, memos[3].UID, memos[2].UID}, uids)
+			revision, err := ts.MemoOrderRevision(ctx, owner.ID)
+			require.NoError(t, err)
+			require.NoError(t, ts.MoveMemo(ctx, move), "repeated visible move is idempotent")
+			require.ErrorIs(t, ts.MoveMemo(ctx, &store.MoveMemo{ActorID: owner.ID, UID: memos[1].UID}), store.ErrMemoOrderPermission)
+			require.ErrorIs(t, ts.MoveMemo(ctx, &store.MoveMemo{ActorID: owner.ID, UID: memos[3].UID, After: &memos[1].UID}), store.ErrMemoOrderPermission)
+			after, err := ts.MemoOrderRevision(ctx, owner.ID)
+			require.NoError(t, err)
+			require.Equal(t, revision, after)
+			var rank int64
+			query := "SELECT rank FROM memo_order WHERE memo_id = ?"
+			if getDriverFromEnv() == "mysql" {
+				query = "SELECT `rank` FROM memo_order WHERE memo_id = ?"
+			}
+			if getDriverFromEnv() == "postgres" {
+				query = "SELECT rank FROM memo_order WHERE memo_id = $1"
+			}
+			require.NoError(t, ts.GetDriver().GetDB().QueryRowContext(ctx, query, memos[1].ID).Scan(&rank))
+			require.Equal(t, int64(2048), rank, "hidden memo's rank is retained")
+		})
+	}
+}
+
 func TestMemoOrderRevisionTracksCollectionMutations(t *testing.T) {
 	ctx := context.Background()
 	ts := NewTestingStore(ctx, t)
@@ -36,6 +100,35 @@ func TestMemoOrderRevisionTracksCollectionMutations(t *testing.T) {
 	previous = revision()
 	require.NoError(t, ts.DeleteMemo(ctx, &store.DeleteMemo{ID: memo.ID}))
 	require.Greater(t, revision(), previous, "deletion changes pagination offsets")
+}
+
+func TestMoveMemoRejectsUnreadableSources(t *testing.T) {
+	for _, mode := range []string{"archived memo", "inactive actor", "missing space"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx := context.Background()
+			ts := NewTestingStore(ctx, t)
+			defer ts.Close()
+			owner, err := createTestingHostUser(ctx, ts)
+			require.NoError(t, err)
+			memo, err := ts.CreateMemo(ctx, &store.Memo{UID: "unreadable-source", CreatorID: owner.ID, Visibility: store.Private})
+			require.NoError(t, err)
+			switch mode {
+			case "archived memo":
+				err = ts.UpdateMemo(ctx, &store.UpdateMemo{ID: memo.ID, RowStatus: new(store.Archived)})
+			case "inactive actor":
+				_, err = ts.UpdateUser(ctx, &store.UpdateUser{ID: owner.ID, RowStatus: new(store.Archived)})
+			case "missing space":
+				err = ts.UpdateMemo(ctx, &store.UpdateMemo{ID: memo.ID, SpaceID: new(int32(999999)), Visibility: new(store.SpaceAudience)})
+			}
+			require.NoError(t, err)
+			before, err := ts.MemoOrderRevision(ctx, owner.ID)
+			require.NoError(t, err)
+			require.ErrorIs(t, ts.MoveMemo(ctx, &store.MoveMemo{ActorID: owner.ID, UID: memo.UID}), store.ErrMemoOrderPermission)
+			after, err := ts.MemoOrderRevision(ctx, owner.ID)
+			require.NoError(t, err)
+			require.Equal(t, before, after)
+		})
+	}
 }
 
 func TestMoveMemoRebalancePreservesArchivedPosition(t *testing.T) {

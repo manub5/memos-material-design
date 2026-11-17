@@ -59,10 +59,39 @@ function start(view: EditorView, type = "mouse", from = 0) {
   expect(handle).not.toBeNull();
   handle.setPointerCapture = vi.fn();
   handle.releasePointerCapture = vi.fn();
+  view.dom.setPointerCapture = vi.fn();
+  view.dom.releasePointerCapture = vi.fn();
   pointer(handle, "pointerdown", view.state.doc.lineAt(from).number * 30 + 10, type);
   return handle;
 }
 describe("CodeMirror list pointer handles", () => {
+  it("moves a single item past prose with a visible block preview and one undo", () => {
+    const { view, onChange } = setup();
+    const source = "- seul\n\nparagraphe";
+    view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source } });
+    onChange.mockClear();
+    const handle = start(view);
+    pointer(handle, "pointermove", 115);
+    expect(view.state.doc.toString()).toBe(source);
+    expect(view.dom.querySelector(".cm-list-reorder-target")).not.toBeNull();
+    expect(view.dom.querySelector(".cm-list-move-source")).not.toBeNull();
+    pointer(handle, "pointerup", 115);
+    expect(view.state.doc.toString()).toBe("paragraphe\n\n- seul");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    undo(view);
+    expect(view.state.doc.toString()).toBe(source);
+  });
+  it("captures on the stable editor instead of the recyclable gutter marker", () => {
+    const { view, onChange } = setup();
+    const handle = start(view);
+    expect(view.dom.setPointerCapture).toHaveBeenCalledWith(7);
+    handle.remove();
+    pointer(document, "pointermove", 110);
+    pointer(document, "pointerup", 110);
+    expect(view.state.doc.toString()).toBe("- b\n- c\n- a");
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(view.dom.releasePointerCapture).toHaveBeenCalledWith(7);
+  });
   it.each([
     [3, 3, 11, 11],
     [7, 7, 3, 3],
@@ -103,7 +132,7 @@ describe("CodeMirror list pointer handles", () => {
       return frames.length;
     });
     vi.spyOn(view.scrollDOM, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 120, height: 120 } as DOMRect);
-    const validate = vi.spyOn(listReorder, "reorderListItem");
+    const validate = vi.spyOn(listReorder, "moveListItem");
     const handle = start(view);
     for (let i = 0; i < 12; i++) {
       pointer(handle, "pointermove", 115);
@@ -185,7 +214,7 @@ describe("CodeMirror list pointer handles", () => {
     const { view, onChange } = setup();
     const handle = start(view, type);
     expect(handle.style.touchAction).toBe("none");
-    expect(handle.setPointerCapture).toHaveBeenCalledWith(7);
+    expect(view.dom.setPointerCapture).toHaveBeenCalledWith(7);
     pointer(handle, "pointermove", 115, type);
     expect(onChange).not.toHaveBeenCalled();
     expect(view.dom.querySelector(".cm-list-reorder-target")?.textContent).toBe("Drop here");
@@ -205,10 +234,10 @@ describe("CodeMirror list pointer handles", () => {
     else if (reason === "destroy") {
       view.destroy();
       views.splice(views.indexOf(view), 1);
-    } else pointer(handle, reason, 115);
+    } else pointer(reason === "lostpointercapture" ? view.dom : handle, reason, 115);
     pointer(handle, "pointerup", 115);
     expect(onChange).toHaveBeenCalledTimes(reason === "edit" ? 1 : 0);
-    expect(handle.releasePointerCapture).toHaveBeenCalledWith(7);
+    expect(view.dom.releasePointerCapture).toHaveBeenCalledWith(7);
     expect(view.dom.querySelector(".cm-list-reorder-target")).toBeNull();
   });
   it("does not intercept content gestures or a below-threshold handle click", () => {
@@ -227,24 +256,26 @@ describe("CodeMirror list pointer handles", () => {
     expect(editable.dom.querySelector(".cm-list-reorder-handle")).toBeNull();
   });
 
-  it("does not redirect a drop over another list into the source list", () => {
+  it("joins another compatible list at its explicit insertion boundary", () => {
     const { view, onChange } = setup();
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "- a\n- b\n\nprose\n\n- c\n- d" } });
     onChange.mockClear();
     const handle = start(view);
     pointer(handle, "pointermove", 190);
     pointer(handle, "pointerup", 190);
-    expect(onChange).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(view.state.doc.toString()).toBe("- b\n\nprose\n\n- a\n- c\n- d");
   });
 
-  it("does not redirect a drop on ordinary prose", () => {
+  it("accepts the insertion boundary before ordinary prose", () => {
     const { view, onChange } = setup();
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: "- a\n- b\n\nprose" } });
     onChange.mockClear();
     const handle = start(view);
     pointer(handle, "pointermove", 130);
     pointer(handle, "pointerup", 130);
-    expect(onChange).not.toHaveBeenCalled();
+    expect(onChange).toHaveBeenCalledOnce();
+    expect(view.state.doc.toString()).toBe("- b\n- a\n\nprose");
   });
 
   it("rejects dropping a parent into its descendant", () => {

@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-10-09-material-doux-memos-design.md`
 
+**Point de cohérence du 2026-10-30 :** voir [les preuves et réserves](../reviews/2026-10-30-superpowers-coherence.md). Les cases d’implémentation sont rapprochées du code ; les cases de tests partiels ou d’exécution non attestée restent ouvertes. Une case ouverte ne signifie donc pas nécessairement que le code manque.
+
 ## Global Constraints
 
 - Desktop and mobile have equal priority; retain compact card density, measured grid layout, RTL and mobile safe areas.
@@ -41,7 +43,7 @@
 
 - [ ] **Step 1: Write failing assertions** in `web/tests/theme.test.ts` that each resolved theme defines every token newly used by this plan; confirm the `system` preference re-resolves after `matchMedia` changes, including with an open popover surface.
 - [ ] **Step 2: Run** `cd web && pnpm exec vitest run tests/theme.test.ts`; expect the new assertions to fail.
-- [ ] **Step 3: Set the Material doux palette** in the three theme CSS files: warm, lightly tinted default background; softly tinted primary and sidebar; layered dark surfaces; warm paper alternative. Choose readable foreground pairs, `--radius: 0.875rem` in `default.css`, restrained `--shadow-sm`/`--shadow-float` elevation. Maintain existing public token names and variable-only dynamic themes.
+- [x] **Step 3: Set the Material doux palette** in the three theme CSS files: warm, lightly tinted default background; softly tinted primary and sidebar; layered dark surfaces; warm paper alternative. Choose readable foreground pairs, `--radius: 0.875rem` in `default.css`, restrained `--shadow-sm`/`--shadow-float` elevation. Maintain existing public token names and variable-only dynamic themes.
 - [ ] **Step 4: Run** `cd web && pnpm exec vitest run tests/theme.test.ts && pnpm lint`; expect both commands to pass.
 
 ### Task 2: Shared controls and navigation
@@ -57,7 +59,7 @@
 
 - [ ] **Step 1: Add failing assertions** for current/hover sidebar selection, semantic Base UI focus states and RTL logical placement in the three named test files; retain existing prop/API expectations.
 - [ ] **Step 2: Run** `cd web && pnpm exec vitest run tests/sidebar-row-grammar.test.tsx tests/sidebar-row-state.test.tsx tests/root-layout-global-editor.test.tsx`; expect the new assertions to fail.
-- [ ] **Step 3: Adjust the shared primitives and navigation files** listed above: use the palette and radius scales from Task 1, keep `buttonVariants` sizes (`default`, `sm`, `lg`, `icon`, `icon-compact`, `icon-sm`) and sidebar row heights unchanged, preserve `FOCUS_VISIBLE_OUTLINE_CLASSES` and logical `start/end` spacing. Apply elevated surfaces to dialog/sheet/popover through their shared components.
+- [x] **Step 3: Adjust the shared primitives and navigation files** listed above: use the palette and radius scales from Task 1, keep `buttonVariants` sizes (`default`, `sm`, `lg`, `icon`, `icon-compact`, `icon-sm`) and sidebar row heights unchanged, preserve `FOCUS_VISIBLE_OUTLINE_CLASSES` and logical `start/end` spacing. Apply elevated surfaces to dialog/sheet/popover through their shared components.
 - [ ] **Step 4: Run** `cd web && pnpm exec vitest run tests/sidebar-row-grammar.test.tsx tests/sidebar-row-state.test.tsx tests/root-layout-global-editor.test.tsx && pnpm lint`; expect passing tests and lint.
 
 ### Task 3: Matching memo card and editor surfaces
@@ -73,7 +75,7 @@
 
 - [ ] **Step 1: Add failing assertions** that card and inline editor share background, border/radius and compact spacing, that a 320px layout does not overflow with long titles, and that a focused grid editor remains untrapped.
 - [ ] **Step 2: Run** `cd web && pnpm exec vitest run tests/memo-view-icons.test.tsx tests/column-grid-untrapped.test.tsx tests/toolbar-compact-width.test.ts`; expect failure for new assertions.
-- [ ] **Step 3: Update** `MEMO_CARD_BASE_CLASSES` and the normal-mode editor shell classes in `MemoEditor/index.tsx` together; use subdued borders, rounded surfaces, restrained interactive elevation, `px-4 py-3` compact spacing and semantic tokens. Retain comment-card joined corners and focus mode positioning.
+- [x] **Step 3: Update** `MEMO_CARD_BASE_CLASSES` and the normal-mode editor shell classes in `MemoEditor/index.tsx` together; use subdued borders, rounded surfaces, restrained interactive elevation, `px-4 py-3` compact spacing and semantic tokens. Retain comment-card joined corners and focus mode positioning.
 - [ ] **Step 4: Run** the Task 3 test command followed by `cd web && pnpm lint`; expect passes.
 
 ### Task 4: Secondary application surfaces and final checks
@@ -89,7 +91,7 @@
 
 - [ ] **Step 1: Add failing assertions** for auth/settings/panel surfaces sharing semantic themes, including dark and paper fallback; inspect calendar, map and attachments for any remaining hardcoded shared surface classes.
 - [ ] **Step 2: Run** `cd web && pnpm exec vitest run tests/auth-page-layout.test.tsx tests/space-settings-shell.test.ts tests/theme.test.ts`; expect failure for new assertions.
-- [ ] **Step 3: Apply shared surface tokens and radius/elevation variants** to the named aggregators and only the identified page-specific exceptions. Retain map full-bleed and mobile sheet, calendar breakpoint behavior, media-preview black surfaces and safe-area insets.
+- [x] **Step 3: Apply shared surface tokens and radius/elevation variants** to the named aggregators and only the identified page-specific exceptions. Retain map full-bleed and mobile sheet, calendar breakpoint behavior, media-preview black surfaces and safe-area insets.
 - [ ] **Step 4: Run** `cd web && pnpm lint && pnpm test && pnpm build` and `git diff --check`; expect all checks to pass. Inspect the resulting diff for accidental layout/RTL changes.
 
 ## Subsequent independent plans

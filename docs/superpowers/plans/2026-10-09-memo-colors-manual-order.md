@@ -10,6 +10,8 @@
 
 **Spec:** `docs/superpowers/specs/2026-10-09-material-doux-memos-design.md`
 
+**Point de cohérence du 2026-10-30 :** voir [les preuves et réserves](../reviews/2026-10-30-superpowers-coherence.md). Les cases cochées attestent la présence de l’implémentation, pas l’absence des anomalies de l’audit du 14 octobre. Les étapes partiellement couvertes et les exécutions non attestées restent ouvertes.
+
 ## Global Constraints
 
 - Apply migration scripts and update `LATEST.sql` for SQLite, MySQL and PostgreSQL; fresh and upgraded installations must match.
@@ -41,9 +43,9 @@
 - Produces: `Memo.color` enum field (new unused field number; `UNSPECIFIED`, `LAVENDER`, `SAGE`, `SKY`, `AMBER`, `ROSE`, `PEACH`), `ListMemosRequest.order_by="manual"`, and `MoveMemoRequest { string name; optional string before; optional string after; }` / `MoveMemoResponse` containing the moved `Memo`. `MoveMemo` uses `POST /api/{name=memos/*}:move`, authenticated; add `uint64 order_revision = 3` to internal `PageToken` in `common.proto`. No existing proto field renumbering.
 - Consumes: existing `Memo`, `UpdateMemoRequest.update_mask`, `ListMemosRequest.order_by`.
 
-- [ ] **Step 1: Add a black-box service test** that creates a memo with `SAGE`, updates it to `ROSE` via `update_mask=["color"]`, and gets the same value back; add a compile-time MoveMemo request usage test.
+- [x] **Step 1: Add a black-box service test** that creates a memo with `SAGE`, updates it to `ROSE` via `update_mask=["color"]`, and gets the same value back; add a compile-time MoveMemo request usage test.
 - [ ] **Step 2: Run** `go test -run TestMemoColor ./server/api/test/...`; expect failure due to missing generated fields.
-- [ ] **Step 3: Edit** the `.proto` contract as above, include `color` in supported update-mask paths, run `cd proto && buf generate` and verify `MoveMemo` remains protected by the default ACL; let the tests continue to fail until backend support is in place.
+- [x] **Step 3: Edit** the `.proto` contract as above, include `color` in supported update-mask paths, run `cd proto && buf generate` and verify `MoveMemo` remains protected by the default ACL; let the tests continue to fail until backend support is in place.
 - [ ] **Step 4: Run** `cd proto && buf lint`; expect success; `go test -run TestMemoColor ./server/api/test/...` still fails on missing persistence (to be addressed in Task 2).
 
 ### Task 2: Persist validated colors in all drivers
@@ -60,7 +62,7 @@
 
 - [ ] **Step 1: Extend driver-matrix and API tests** for colored create/update/clear, unknown palette rejection and legacy memo neutral color; check behavior across the three drivers where TestContainers is available.
 - [ ] **Step 2: Run** `go test -run 'TestMemo(Color|Mutation)' ./store/test/... ./server/api/test/...`; expect new assertions to fail.
-- [ ] **Step 3: Add the same schema columns/table/indexes** to each driver migration and `LATEST.sql`, backfill ranks only in upgrade migrations, assign the next leading rank on each new top-level memo insert, convert color via the existing store↔proto converters and persist it in each driver's create/list/update SQL paths. Reject invalid values at the API boundary and avoid arbitrary CSS strings; do not modify `update_time` for a rank change.
+- [x] **Step 3: Add the same schema columns/table/indexes** to each driver migration and `LATEST.sql`, backfill ranks only in upgrade migrations, assign the next leading rank on each new top-level memo insert, convert color via the existing store↔proto converters and persist it in each driver's create/list/update SQL paths. Reject invalid values at the API boundary and avoid arbitrary CSS strings; do not modify `update_time` for a rank change.
 - [ ] **Step 4: Run** `go test -run 'TestMemo(Color|Mutation)' ./store/test/... ./server/api/test/...` and `go test -run 'TestSchemaVersion|TestMigration' ./store/...`; expect passes (report unavailable DB containers precisely).
 
 ### Task 3: Atomic owner-scoped repositioning
@@ -78,7 +80,7 @@
 
 - [ ] **Step 1: Write tests** for moving start/middle/end, repeat idempotence, same-owner and active/top-level checks, foreign neighbor rejection, archived/hidden rows, rank exhaustion and two concurrent moves.
 - [ ] **Step 2: Run** `go test -run 'TestMoveMemo' ./store/test/... ./server/api/test/...`; expect failure due to missing method.
-- [ ] **Step 3: Implement** each driver's transaction with owner validation, rank selection with gaps of 1024, and rank rebalance within that owner's memos only when no integer gap remains. Reject stale neighbor pairs before writing; bump the owner's `memo_order_revision` only on an effective move. Map errors to gRPC `InvalidArgument`, `PermissionDenied` or `Aborted` consistently. Invalidate affected memo queries and publish the memo change SSE event after commit.
+- [x] **Step 3: Implement** each driver's transaction with owner validation, rank selection with gaps of 1024, and rank rebalance within that owner's memos only when no integer gap remains. Reject stale neighbor pairs before writing; bump the owner's `memo_order_revision` only on an effective move. Map errors to gRPC `InvalidArgument`, `PermissionDenied` or `Aborted` consistently. Invalidate affected memo queries and publish the memo change SSE event after commit.
 - [ ] **Step 4: Run** the Task 3 test command and `go test -v ./store/...`; expect success or a documented TestContainers limitation.
 
 ### Task 4: Stable manual feed and pagination
@@ -93,7 +95,7 @@
 
 - [ ] **Step 1: Add tests** for original chronological API behavior, initial manual timeline, after-move ordering, multi-page consistency, page token invalidation after a move, creator/space filters and archived lists.
 - [ ] **Step 2: Run** `go test -run 'TestListMemos(Manual|Time)' ./server/api/test/...`; expect new assertions to fail.
-- [ ] **Step 3: Add** owner-scoped manual sort in all driver queries and an order-revision in manual page tokens; reject stale tokens with `Aborted` so the frontend reloads from page one instead of silently duplicating/skipping items. Preserve the existing token format for non-manual requests.
+- [x] **Step 3: Add** owner-scoped manual sort in all driver queries and an order-revision in manual page tokens; reject stale tokens with `Aborted` so the frontend reloads from page one instead of silently duplicating/skipping items. Preserve the existing token format for non-manual requests.
 - [ ] **Step 4: Run** `go test -v -race ./server/... ./core/...` and `go test -v ./store/...`; expect passes or report unavailable TestContainers.
 
 ### Task 5: Palette picker and synchronized owner timeline
@@ -109,12 +111,12 @@
 
 - [ ] **Step 1: Add failing tests** for neutral/unknown colors, saving palette with mask, owner-only picker visibility, owner feed using manual order, filtered/guest feed retaining chronology, and restoring pages after conflict.
 - [ ] **Step 2: Run** `cd web && pnpm exec vitest run tests/memo-action-menu.test.tsx tests/paged-memo-list.test.tsx tests/memo-display-setting-menu.test.tsx`; expect failures on new assertions.
-- [ ] **Step 3: Implement** the palette mapping through semantic CSS in all three themes; add a menu action for palette selection, preserve editor/card color through editing, remove obsolete time-sort controls only for the owner timeline, keep existing local layout/compact/link settings, and add `useMoveMemo` for the subsequent drag-and-drop plan.
+- [x] **Step 3: Implement** the palette mapping through semantic CSS in all three themes; add a menu action for palette selection, preserve editor/card color through editing, remove obsolete time-sort controls only for the owner timeline, keep existing local layout/compact/link settings, and add `useMoveMemo` for the subsequent drag-and-drop plan.
 - [ ] **Step 4: Run** `cd web && pnpm lint && pnpm test && pnpm build`; expect success. Inspect theme contrast and small-screen layout manually.
 
 ## Final verification
 
 - [ ] `cd proto && buf generate && buf lint`; generated outputs included, no unrelated generated rewrites.
 - [ ] `go test -v -race ./server/... ./core/...` and `go test -v ./store/...` (all three DB drivers where TestContainers is available).
-- [ ] `cd web && pnpm lint && pnpm test && pnpm build`; `git diff --check`.
+- [x] `cd web && pnpm lint && pnpm test && pnpm build`; `git diff --check`.
 - [ ] Inspect color/position visibility for shared memos and verify old API chronological sorting, old theme preferences, and no credentials or secrets enter the diff.

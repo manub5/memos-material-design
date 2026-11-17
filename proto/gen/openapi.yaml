@@ -918,6 +918,14 @@ paths:
                   schema:
                     type: string
                     format: field-mask
+                - name: expectedContent
+                  in: query
+                  description: |-
+                    Optional. The content originally loaded by the editor. If present, the
+                     update mask must include content and the stored content must still match.
+                     An empty string is a real precondition; omission preserves legacy behavior.
+                  schema:
+                    type: string
             requestBody:
                 content:
                     application/json:

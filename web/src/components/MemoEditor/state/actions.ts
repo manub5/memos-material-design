@@ -1,8 +1,9 @@
+import type { Attachment } from "@/types/proto/api/attachment_service_pb";
 import type { LocalFile } from "../types/attachment";
 import type { EditorAction, EditorState, LoadingKey } from "./types";
 
 export const editorActions = {
-  initMemo: (payload: { content: string; metadata: EditorState["metadata"]; timestamps: EditorState["timestamps"] }): EditorAction => ({
+  initMemo: (payload: Pick<EditorState, "content" | "originalContent" | "metadata" | "timestamps">): EditorAction => ({
     type: "INIT_MEMO",
     payload,
   }),
@@ -30,6 +31,11 @@ export const editorActions = {
   removeLocalFile: (previewUrl: string): EditorAction => ({
     type: "REMOVE_LOCAL_FILE",
     payload: previewUrl,
+  }),
+
+  completeFileUpload: (previewUrl: string, attachment: Attachment): EditorAction => ({
+    type: "COMPLETE_FILE_UPLOAD",
+    payload: { previewUrl, attachment },
   }),
 
   setLocalFiles: (files: LocalFile[]): EditorAction => ({

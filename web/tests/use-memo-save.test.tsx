@@ -1,3 +1,4 @@
+import { Code, ConnectError } from "@connectrpc/connect";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import type { PropsWithChildren } from "react";
@@ -39,6 +40,20 @@ vi.mock("@/utils/i18n", () => ({
 }));
 
 describe("useMemoSave", () => {
+  it("keeps the editor and draft on a content conflict", async () => {
+    mocks.memoSave.mockRejectedValue(new ConnectError("memo content changed", Code.FailedPrecondition));
+    const queryClient = new QueryClient();
+    const wrapper = ({ children }: PropsWithChildren) => <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+    const discardDraft = vi.fn();
+    const onConfirm = vi.fn();
+    const onCancel = vi.fn();
+    const { result } = renderHook(() => useMemoSave({ memoName: "memos/a", discardDraft, onConfirm, onCancel }), { wrapper });
+    await act(async () => result.current());
+    expect(discardDraft).not.toHaveBeenCalled();
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onCancel).not.toHaveBeenCalled();
+    expect(mocks.dispatch.mock.calls.some(([action]) => action.type === "reset")).toBe(false);
+  });
   beforeEach(() => {
     mocks.dispatch.mockReset();
     mocks.markNewMemo.mockReset();

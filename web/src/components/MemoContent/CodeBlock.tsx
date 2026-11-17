@@ -1,7 +1,9 @@
 import copy from "copy-to-clipboard";
-import { escape as escapeHTML } from "lodash-es";
+import type { Root, RootContent } from "hast";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { isValidElement, type ReactElement, type ReactNode, useEffect, useState } from "react";
+import rehypeRaw from "rehype-raw";
+import { unified } from "unified";
 import { useAuth } from "@/contexts/AuthContext";
 import { cn } from "@/lib/utils";
 import { getThemeWithFallback, resolveTheme } from "@/utils/theme";
@@ -16,6 +18,9 @@ interface CodeBlockProps extends ReactMarkdownProps {
 }
 
 export const CodeBlock = ({ children, className, node: _node, ...props }: CodeBlockProps) => {
+  const moveAnchors = Object.fromEntries(
+    Object.entries(props).filter(([name, value]) => /^data-list-move-block-(start|end)$/.test(name) && typeof value === "string"),
+  );
   const codeElement = isValidElement(children) ? (children as ReactElement<{ className?: string }>) : null;
   const codeClassName = codeElement?.props.className || "";
   const codeContent = extractCodeContent(children);
@@ -24,7 +29,7 @@ export const CodeBlock = ({ children, className, node: _node, ...props }: CodeBl
   // If it's a mermaid block, render with MermaidBlock component
   if (language === "mermaid") {
     return (
-      <pre className="relative">
+      <pre className="relative" {...moveAnchors}>
         <MermaidBlock className={cn(className)} {...props}>
           {children}
         </MermaidBlock>
@@ -34,19 +39,44 @@ export const CodeBlock = ({ children, className, node: _node, ...props }: CodeBl
 
   // Keying on the inputs remounts the block when they change, so highlight state
   // can never be shown against a different code content.
-  return <HighlightedCodeBlock key={`${language}\u0000${codeContent}`} codeContent={codeContent} language={language} />;
+  return (
+    <HighlightedCodeBlock key={`${language}\u0000${codeContent}`} codeContent={codeContent} language={language} moveAnchors={moveAnchors} />
+  );
 };
 
 interface HighlightedCodeBlockProps {
   codeContent: string;
   language: string;
+  moveAnchors?: Record<string, unknown>;
 }
 
-const HighlightedCodeBlock = ({ codeContent, language }: HighlightedCodeBlockProps) => {
+const highlightParser = unified().use(rehypeRaw).freeze();
+
+/** Highlight output is data: only text and inert syntax spans become React nodes. */
+function renderHighlight(html: string, source: string): ReactNode {
+  const tree = highlightParser.runSync({ type: "root", children: [{ type: "raw", value: html }] } satisfies Root);
+  const isHighlightNode = (node: RootContent): boolean =>
+    node.type === "text" || (node.type === "element" && node.tagName === "span" && node.children.every(isHighlightNode));
+  if (!tree.children.every(isHighlightNode)) return source;
+  const renderNode = (node: RootContent): ReactNode => {
+    if (node.type === "text") return node.value;
+    if (node.type !== "element") return null;
+    const classes = Array.isArray(node.properties.className) ? node.properties.className : [];
+    const className = classes.filter((value) => typeof value === "string" && /^(?:hljs-[\w-]+|[a-z][\w-]*_+)$/.test(value)).join(" ");
+    return (
+      <span key={node.position?.start.offset} className={className || undefined}>
+        {node.children.map(renderNode)}
+      </span>
+    );
+  };
+  return tree.children.map(renderNode);
+}
+
+const HighlightedCodeBlock = ({ codeContent, language, moveAnchors }: HighlightedCodeBlockProps) => {
   const { userGeneralSetting } = useAuth();
   const [copied, setCopied] = useState(false);
-  const [highlightedCode, setHighlightedCode] = useState<string>();
-  const renderedCode = highlightedCode ?? escapeHTML(codeContent);
+  const [highlightedCode, setHighlightedCode] = useState<ReactNode>();
+  const renderedCode = highlightedCode ?? codeContent;
 
   const theme = getThemeWithFallback(userGeneralSetting?.theme);
   const resolvedTheme = resolveTheme(theme);
@@ -62,7 +92,7 @@ const HighlightedCodeBlock = ({ codeContent, language }: HighlightedCodeBlockPro
 
   useEffect(() => {
     if (isPlainTextLanguage(language)) {
-      // The escaped fallback already is the final output; skip the async round-trip.
+      // React renders the plain source as text; skip the async round-trip.
       return;
     }
 
@@ -71,11 +101,11 @@ const HighlightedCodeBlock = ({ codeContent, language }: HighlightedCodeBlockPro
     void highlightCode(codeContent, language)
       .then((value) => {
         if (!cancelled) {
-          setHighlightedCode(value);
+          setHighlightedCode(renderHighlight(value, codeContent));
         }
       })
       .catch(() => {
-        // Keep the escaped plain-text fallback when a language chunk cannot load.
+        // Keep the plain-text fallback when a language chunk cannot load.
       });
 
     return () => {
@@ -114,7 +144,7 @@ const HighlightedCodeBlock = ({ codeContent, language }: HighlightedCodeBlockPro
   };
 
   return (
-    <pre className="relative my-0 mb-2 rounded-lg border border-border bg-muted/20 overflow-hidden">
+    <pre className="relative my-0 mb-2 rounded-lg border border-border bg-muted/20 overflow-hidden" {...moveAnchors}>
       {/* Header with language label and copy button */}
       <div className="flex items-center justify-between px-2 py-1 border-b border-border bg-muted/30">
         <span className="text-xs text-foreground select-none">{language || "text"}</span>
@@ -145,10 +175,7 @@ const HighlightedCodeBlock = ({ codeContent, language }: HighlightedCodeBlockPro
 
       {/* Code content */}
       <div className="overflow-x-auto">
-        <code
-          className={cn("block px-3 py-2 text-sm leading-relaxed", `language-${language}`)}
-          dangerouslySetInnerHTML={{ __html: renderedCode }}
-        />
+        <code className={cn("block px-3 py-2 text-sm leading-relaxed", `language-${language}`)}>{renderedCode}</code>
       </div>
     </pre>
   );

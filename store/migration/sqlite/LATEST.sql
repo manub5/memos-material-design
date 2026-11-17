@@ -179,3 +179,7 @@ CREATE TABLE user_identity (
 );
 
 CREATE INDEX idx_user_identity_user_id ON user_identity(user_id);
+
+-- Historical orphan cleanup is a no-op on a fresh installation (26.10.3).
+DELETE FROM memo_order WHERE NOT EXISTS (SELECT 1 FROM memo WHERE memo.id = memo_order.memo_id);
+DELETE FROM memo_order_revision WHERE NOT EXISTS (SELECT 1 FROM user WHERE user.id = memo_order_revision.creator_id);

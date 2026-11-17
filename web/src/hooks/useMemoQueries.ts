@@ -82,7 +82,9 @@ function isMemoListResponse(data: unknown): data is ListMemosResponse {
 }
 
 function isInfiniteMemoListData(data: unknown): data is InfiniteData<ListMemosResponse> {
-  return typeof data === "object" && data !== null && Array.isArray((data as { pages?: unknown }).pages);
+  if (typeof data !== "object" || data === null) return false;
+  const pages = (data as { pages?: unknown }).pages;
+  return Array.isArray(pages) && pages.every(isMemoListResponse);
 }
 
 function patchMemoListResponse(response: ListMemosResponse, update: MemoPatch): ListMemosResponse {
@@ -178,7 +180,6 @@ export function useMemos(request: Partial<ListMemosRequest> = {}) {
 }
 
 export function useInfiniteMemos(request: Partial<ListMemosRequest> = {}, options?: { enabled?: boolean }) {
-  const queryClient = useQueryClient();
   const query = useInfiniteQuery({
     queryKey: memoKeys.list(request),
     queryFn: async ({ pageParam, signal }) => {
@@ -204,10 +205,11 @@ export function useInfiniteMemos(request: Partial<ListMemosRequest> = {}, option
       query.error instanceof ConnectError &&
       query.error.code === Code.Aborted
     ) {
-      // A new revision invalidates every loaded page, not just the rejected token.
-      void queryClient.resetQueries({ queryKey: memoKeys.list(request), exact: true });
+      // Refetch starts from page one with fresh cursors, retaining cached cards
+      // (and their editors) until the complete replacement is available.
+      void query.refetch({ cancelRefetch: false });
     }
-  }, [queryClient, request, query.isFetchNextPageError, query.error]);
+  }, [request.orderBy, query.refetch, query.isFetchNextPageError, query.error]);
   return query;
 }
 
@@ -264,18 +266,41 @@ export function useCreateMemo() {
   });
 }
 
-export function useUpdateMemo() {
+export function useUpdateMemo(options?: { retry: false }) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ update, updateMask }: { update: Partial<Memo>; updateMask: string[] }) => {
+    ...(options ? { retry: options.retry } : {}),
+    mutationFn: async ({
+      update,
+      updateMask,
+      expectedContent,
+    }: {
+      update: Partial<Memo>;
+      updateMask: string[];
+      expectedContent?: string;
+    }) => {
       const memo = await memoServiceClient.updateMemo({
         memo: create(MemoSchema, update as Record<string, unknown>),
         updateMask: create(FieldMaskSchema, { paths: updateMask }),
+        expectedContent,
       });
       return memo;
     },
-    onMutate: async ({ update, updateMask }) => {
+    onMutate: async ({ update, updateMask, expectedContent }) => {
+      // Conditional content edits keep the source DOM authoritative until acknowledged.
+      // In particular, do not roll back an unrelated newer server value on conflict.
+      if (expectedContent !== undefined) {
+        // Content equality cannot order responses (including A -> B -> A).
+        // Remember cache writes, including structurally equal refetch results.
+        const cacheVersions = new Map(
+          queryClient
+            .getQueryCache()
+            .findAll({ queryKey: memoKeys.all })
+            .map((query) => [query, query.state.dataUpdateCount]),
+        );
+        return { previousMemo: undefined, cacheVersions };
+      }
       if (updateMask.includes("space")) return { previousMemo: undefined };
       if (!update.name) {
         return { previousMemo: undefined };
@@ -297,7 +322,7 @@ export function useUpdateMemo() {
 
       return { previousMemo };
     },
-    onError: (_err, { update }, context) => {
+    onError: (_err, { update, expectedContent }, context) => {
       // Rollback on error
       if (context?.previousMemo && update.name) {
         queryClient.setQueryData(memoKeys.detail(update.name), context.previousMemo);
@@ -305,14 +330,39 @@ export function useUpdateMemo() {
       } else {
         queryClient.invalidateQueries({ queryKey: memoKeys.all });
       }
+      // A conditional failure means the snapshot may be stale, not authoritative.
+      if (expectedContent !== undefined) queryClient.invalidateQueries({ queryKey: memoKeys.all });
     },
-    onSuccess: (updatedMemo, { updateMask }) => {
+    onSuccess: (updatedMemo, { updateMask, expectedContent }, context) => {
       if (updateMask.includes("space")) {
         queryClient.invalidateQueries({ queryKey: memoKeys.all });
       }
-      // Update cache with server response
-      queryClient.setQueryData(memoKeys.detail(updatedMemo.name), updatedMemo);
-      patchMemoInCollectionQueries(queryClient, updatedMemo);
+      const detail = queryClient.getQueryData<Memo | null>(memoKeys.detail(updatedMemo.name));
+      const currentQueries = queryClient.getQueryCache().findAll({ queryKey: memoKeys.all });
+      const cacheChanged =
+        context?.cacheVersions &&
+        (context.cacheVersions.size !== currentQueries.length ||
+          currentQueries.some((query) => context.cacheVersions?.get(query) !== query.state.dataUpdateCount));
+      const differs = (memo: Memo | null | undefined) =>
+        expectedContent !== undefined &&
+        memo?.name === updatedMemo.name &&
+        memo.content !== expectedContent &&
+        memo.content !== updatedMemo.content;
+      const superseded =
+        differs(detail) ||
+        queryClient.getQueriesData<unknown>({ queryKey: memoKeys.all }).some(([, data]) => {
+          if (isMemoListResponse(data)) return data.memos.some(differs);
+          if (isInfiniteMemoListData(data)) return data.pages.some((page) => page.memos.some(differs));
+          return false;
+        });
+      // A late response must not revive a denial tombstone or replace any newer
+      // collection value merely because an inactive detail still holds the baseline.
+      if (detail === null || superseded || cacheChanged) {
+        queryClient.invalidateQueries({ queryKey: memoKeys.all });
+      } else {
+        queryClient.setQueryData(memoKeys.detail(updatedMemo.name), updatedMemo);
+        patchMemoInCollectionQueries(queryClient, updatedMemo);
+      }
       // Invalidate lists to refresh
       queryClient.invalidateQueries({ queryKey: memoKeys.lists() });
       if (updatedMemo.parent) {

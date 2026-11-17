@@ -2,6 +2,10 @@
 
 ## État pour la reprise
 
+État historique de la revue du 14 octobre. Pour l’implémentation ultérieure,
+voir [le suivi des correctifs](#implémentation-des-correctifs--2026-10-30) et
+[les résultats actuels](2026-10-30-material-doux-audit-fixes-verification.md).
+
 Révision examinée : `c69bf0592`, fonctionnalités comparées à `4eb6fb77e`.
 Référence : `docs/superpowers/specs/2026-10-09-material-doux-memos-design.md`
 et les plans de couleurs, d’ordre manuel et d’interactions associés.
@@ -198,6 +202,44 @@ administrateur. L’API autorise déjà ces modifications administratives. C’e
 4. Traiter séparément les conflits d’édition et les incohérences de stockage.
 5. Vérifier l’exemple exact de l’utilisateur dès qu’il peut le fournir, puis
    valider l’interface et la sauvegarde avant toute nouvelle image livrée.
+
+## Suivi de cohérence — 2026-10-30
+
+Comparaison statique à `13953a191` sur `material-doux`, sans nouvelle reproduction
+navigateur. Les cinq lignes suivantes correspondent aux cinq actions de
+« Reprise recommandée », qui regroupent les sept anomalies décrites plus haut.
+`git diff --name-only c69bf0592 HEAD -- web store server proto core` est vide :
+aucun correctif produit n’a été livré depuis la révision examinée par cet audit.
+Les protections partielles préexistantes ne sont pas des travaux en cours.
+
+| Action | État | Preuve actuelle et réserve |
+| --- | --- | --- |
+| 1. Régressions navigateur sur survol, item vide et capture native | **À faire** | `web/tests/memo-card-reorder-handle.test.tsx` ne reproduit pas la géométrie native du survol ; `web/tests/editor-list-reorder.test.ts:43–51` attend encore l’exclusion de `-\n- b` ; `editor-list-reorder-extension.test.ts` simule la géométrie et la capture. Les scripts temporaires de diagnostic ne sont pas une suite de régression versionnée. |
+| 2. Stabiliser l’en-tête/la capture et accepter les items vides | **À faire** | `web/src/components/MemoView/MemoView.tsx:196–202` conserve la ligne flex sans largeur pleine ; `web/src/components/MemoEditor/Editor/listReorderExtension.ts:113,123` capture toujours sur le bouton de gouttière ; `listReorder.ts:40–48` abandonne encore la liste sur item vide. |
+| 3. Protéger les brouillons pendant la récupération de pagination | **À faire** | `web/src/hooks/useMemoQueries.ts:200–209` conserve `resetQueries` sur `Aborted` ; `web/src/components/MemoEditor/index.tsx:115–122` exclut les éditions du cache de brouillon. Le test `web/tests/memo-reorder-refetch.test.tsx:49–89` protège seulement l’échec de refresh `Unavailable`, antérieur à l’audit. |
+| 4. Conflits d’édition et incohérences de stockage | **À faire** | `web/src/components/MemoEditor/services/memoService.ts:100–112` remplace le contenu sans précondition ; `proto/api/memo_service.proto:405–414` ne porte pas de version attendue. `store/memo_order.go:65–85,101–114` inclut les ancres devenues illisibles. `store/db/sqlite/sqlite.go:61` désactive les FK et `user_delete.go:360–367` ne nettoie pas les rangs, malgré la cascade déclarée dans la migration. Les trois sous-correctifs restent ouverts. |
+| 5. Exemple exact utilisateur, validation UI/sauvegarde avant livraison | **À faire** | Aucun exemple exact ni compte rendu de sa validation ajouté depuis cet audit ; `2026-10-12-memo-reorder-verification.md` est antérieur et utilise des RPC navigateur interceptées. Les contre-épreuves de cet audit ne sont pas des correctifs livrés. |
+
+Inventaire des cases des plans et réserves :
+[point de cohérence du 30 octobre](2026-10-30-superpowers-coherence.md).
+
+## Implémentation des correctifs — 2026-10-30
+
+Les états ci-dessous remplacent, pour le travail courant, les cinq « À faire »
+du point de cohérence ci-dessus, établi avant toute modification produit.
+Les changements sont non committés ; aucun déploiement n’a eu lieu.
+
+| Action de reprise | État d’implémentation | Preuves actuelles |
+| --- | --- | --- |
+| 1. Régressions navigateur | **Fait** | Runner versionné `web/tests/browser/material-doux-audit.cjs` : survol 28 px reproduit avant correction ; perte native de capture à 512 px reproduite, puis passage au-delà de 2 000 px et undo exact ; scénario de puce vide et matrice 16/16. |
+| 2. En-tête, capture et items vides | **Fait** | `MemoView.tsx` stabilise la largeur ; `listReorderExtension.ts` capture sur `view.dom` ; `listReorder.ts` accepte les items vides structurels tout en conservant la validation AST. Tests unitaires et navigateur natifs réussis. |
+| 3. Brouillons et pagination | **Fait** | `useMemoQueries.ts` refetch sans reset ; `useMemoInit.ts`, `useAutoSave.ts`, `cacheService.ts` et `MemoEditor/index.tsx` conservent les drafts d’édition et leur origine. Tests Aborted, restauration, isolation, abandon et téléversements réussis avant conflit. |
+| 4. Conflits et stockage | **Fait** | Précondition comparée dans la mutation transactionnelle après autorisation effective, y compris pour l’auteur retiré d’un Space ; prédicats canoniques des pilotes pour les ancres lisibles ; nettoyage SQLite et migrations `26.10/02__memo_order_cleanup.sql` des trois pilotes. Suites Go avec `-race` et `DRIVER` explicite réussies ; passe de correction des constats de revue vérifiée par régressions. |
+| 5. Exemple exact et validation finale | **Partiel** | Sauvegarde UI relue par vraie API locale et refus d’une copie ancienne sans perdre la tâche distante ni le brouillon : réussis. Matrice navigateur 16/16. L’exemple exact utilisateur manque toujours ; aucun téléphone physique, Firefox/Safari ni image livrée. |
+
+Le [bilan détaillé](2026-10-30-material-doux-audit-fixes-verification.md) précise
+les résultats, les limites et les écarts d’exécution. Les observations historiques
+ne sont pas supprimées, et les anciens résultats du 12 octobre ne sont pas réécrits.
 
 ## Artefacts temporaires de la session
 

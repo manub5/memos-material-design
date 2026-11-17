@@ -11,6 +11,8 @@ export interface MemoContentProps {
   parentPage?: string;
   /** The card renders collapsed (ClampedSection), so footnote links navigate instead of scrolling. */
   compact?: boolean;
+  /** Explicit write capability; absent for previews and read-only content. */
+  listReorder?: { pending: boolean; onCommit: (content: string, expectedContent: string) => void };
   className?: string;
   contentClassName?: string;
   onClick?: (e: React.MouseEvent) => void;

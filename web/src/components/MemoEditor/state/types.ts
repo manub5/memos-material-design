@@ -8,6 +8,8 @@ export type ContentSource = "editor" | "external";
 
 export interface EditorState {
   content: string;
+  /** Content loaded when editing began; never replaced by a background refresh. */
+  originalContent?: string;
   contentSource: ContentSource;
   metadata: {
     visibility: Visibility;
@@ -44,11 +46,15 @@ export interface EditorState {
 }
 
 export type EditorAction =
-  | { type: "INIT_MEMO"; payload: { content: string; metadata: EditorState["metadata"]; timestamps: EditorState["timestamps"] } }
+  | {
+      type: "INIT_MEMO";
+      payload: Pick<EditorState, "content" | "originalContent" | "metadata" | "timestamps">;
+    }
   | { type: "UPDATE_CONTENT"; payload: { content: string; source: ContentSource } }
   | { type: "SET_METADATA"; payload: Partial<EditorState["metadata"]> }
   | { type: "ADD_LOCAL_FILE"; payload: LocalFile }
   | { type: "REMOVE_LOCAL_FILE"; payload: string }
+  | { type: "COMPLETE_FILE_UPLOAD"; payload: { previewUrl: string; attachment: Attachment } }
   | { type: "SET_LOCAL_FILES"; payload: LocalFile[] }
   | { type: "TOGGLE_FOCUS_MODE" }
   | { type: "SET_LOADING"; payload: { key: LoadingKey; value: boolean } }

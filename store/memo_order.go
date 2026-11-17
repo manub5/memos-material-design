@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"slices"
+	"strconv"
 )
 
 // ErrMemoOrderPermission indicates a memo is outside the caller's own active timeline.
@@ -41,7 +42,7 @@ type orderedMemo struct {
 }
 
 // MoveMemoInTransaction validates and repositions a memo in a driver-owned transaction.
-func MoveMemoInTransaction(ctx context.Context, tx *sql.Tx, dialect MemoOrderDialect, move *MoveMemo) error {
+func MoveMemoInTransaction(ctx context.Context, tx *sql.Tx, dialect MemoOrderDialect, move *MoveMemo, readPredicate string, readArgs []any) error {
 	actorParam, uidParam := "?", "?"
 	insertRevision := "INSERT OR IGNORE INTO memo_order_revision (creator_id, revision) VALUES (?, 0)"
 	lockSuffix := ""
@@ -62,11 +63,16 @@ func MoveMemoInTransaction(ctx context.Context, tx *sql.Tx, dialect MemoOrderDia
 	if err := tx.QueryRowContext(ctx, "SELECT revision FROM memo_order_revision WHERE creator_id = "+actorParam+lockSuffix, move.ActorID).Scan(&revision); err != nil {
 		return err
 	}
-	query := "SELECT m.id, m.uid, o." + rankColumn + ", m.row_status FROM memo m JOIN memo_order o ON o.memo_id = m.id " +
-		"WHERE m.creator_id = " + actorParam + " " +
+	readActorParam := actorParam
+	if dialect == MemoOrderPostgres {
+		readActorParam = "$" + strconv.Itoa(len(readArgs)+1)
+	}
+	query := "SELECT m.id, m.uid, o." + rankColumn + ", m.row_status, CASE WHEN (" + readPredicate + ") THEN 1 ELSE 0 END FROM memo m JOIN memo_order o ON o.memo_id = m.id " +
+		"WHERE m.creator_id = " + readActorParam + " " +
 		"AND NOT EXISTS (SELECT 1 FROM memo_relation r WHERE r.memo_id = m.id AND r.type = 'COMMENT') " +
 		"ORDER BY o." + rankColumn + " ASC, m.id DESC"
-	rows, err := tx.QueryContext(ctx, query, move.ActorID)
+	args := append(slices.Clone(readArgs), move.ActorID)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}
@@ -75,12 +81,13 @@ func MoveMemoInTransaction(ctx context.Context, tx *sql.Tx, dialect MemoOrderDia
 	for rows.Next() {
 		var item orderedMemo
 		var state RowStatus
-		if err := rows.Scan(&item.id, &item.uid, &item.rank, &state); err != nil {
+		var readable bool
+		if err := rows.Scan(&item.id, &item.uid, &item.rank, &state, &readable); err != nil {
 			_ = rows.Close()
 			return err
 		}
 		allItems = append(allItems, item)
-		if state == Normal {
+		if state == Normal && readable {
 			items = append(items, item)
 		}
 	}

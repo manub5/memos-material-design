@@ -35,6 +35,10 @@
   & .cm-placeholder {
     color: var(--muted-foreground);
   }
+  & .cm-gutters {
+    background: transparent;
+    border: none;
+  }
   & .cm-list-reorder-gutter {
     background: transparent;
     border: none;
@@ -65,15 +69,22 @@
     cursor: grabbing;
   }
   & .cm-list-reorder-target {
-    position: absolute;
-    inset-inline: 2rem 0;
-    z-index: 5;
-    border-top: 2px solid var(--primary);
-    color: var(--primary);
-    background: var(--background);
-    font-size: 0.6875rem;
-    line-height: 1rem;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px dashed var(--primary);
+    border-radius: calc(var(--radius) - 2px);
+    color: var(--accent-foreground);
+    background: var(--accent);
+    font-size: 0.875rem;
     pointer-events: none;
+  }
+  & .cm-list-move-source {
+    background: var(--accent);
+    color: var(--accent-foreground);
+    outline: 1px solid var(--primary);
+    outline-offset: -1px;
   }
 
   & .cm-dropCursor {

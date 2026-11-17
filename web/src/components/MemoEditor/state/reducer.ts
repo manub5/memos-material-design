@@ -7,6 +7,7 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       return {
         ...state,
         content: action.payload.content,
+        originalContent: action.payload.originalContent,
         contentSource: "external",
         metadata: action.payload.metadata,
         timestamps: action.payload.timestamps,
@@ -42,6 +43,18 @@ export function editorReducer(state: EditorState, action: EditorAction): EditorS
       return {
         ...state,
         localFiles: state.localFiles.filter((f) => f.previewUrl !== action.payload),
+      };
+
+    case "COMPLETE_FILE_UPLOAD":
+      return {
+        ...state,
+        localFiles: state.localFiles.filter((file) => file.previewUrl !== action.payload.previewUrl),
+        metadata: {
+          ...state.metadata,
+          attachments: state.metadata.attachments.some((attachment) => attachment.name === action.payload.attachment.name)
+            ? state.metadata.attachments
+            : [...state.metadata.attachments, action.payload.attachment],
+        },
       };
 
     case "SET_LOCAL_FILES":

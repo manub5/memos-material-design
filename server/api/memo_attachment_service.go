@@ -49,7 +49,7 @@ func (s *APIService) SetMemoAttachments(ctx context.Context, request *apipb.SetM
 		return nil, err
 	}
 	updatedTsSec := time.Now().Unix()
-	if err := s.applyMemoMutation(ctx, memo, prepared, &store.UpdateMemo{ID: memo.ID, UpdatedTs: &updatedTsSec}, requiredAttachmentIDs, nil); err != nil {
+	if err := s.applyMemoMutation(ctx, memo, prepared, &store.UpdateMemo{ID: memo.ID, UpdatedTs: &updatedTsSec}, requiredAttachmentIDs, nil, nil); err != nil {
 		return nil, err
 	}
 	_, _, memoMessage, err := s.buildUpdatedMemoState(ctx, memo.ID)
@@ -195,6 +195,7 @@ func (s *APIService) applyMemoMutation(
 	memoUpdate *store.UpdateMemo,
 	requiredAttachmentIDs []int32,
 	referenceRelations *[]*store.MemoRelation,
+	expectedContent *string,
 ) error {
 	user, err := s.fetchCurrentUser(ctx)
 	if err != nil {
@@ -242,6 +243,11 @@ func (s *APIService) applyMemoMutation(
 		RequiredAttachmentIDs:     requiredAttachmentIDs,
 		ReplaceReferenceRelations: referenceRelations != nil,
 		Policy:                    policy,
+	}
+	if expectedContent != nil {
+		// Compare only inside the transaction, after the current write policy has
+		// been checked. An equality oracle must not bypass revoked Space access.
+		mutation.ExpectedMemoContent = *expectedContent
 	}
 	if referenceRelations != nil {
 		mutation.ReferenceRelations = *referenceRelations

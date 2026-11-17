@@ -194,7 +194,7 @@ const MemoView = forwardRef<MemoViewHandle, MemoViewProps>((props, ref) => {
     >
       {showPinned && memoData.pinned && <MemoPinnedMark />}
       {currentUser?.name === memoData.creator && props.dragHandle ? (
-        <div className="flex items-center gap-1">
+        <div className="flex w-full items-center gap-1">
           <div className="min-w-0 flex-1">
             <MemoHeader timeDisplay={timeDisplay} showCreator={showCreator} showVisibility={showVisibility} showSpace={showSpace} />
           </div>

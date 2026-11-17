@@ -363,11 +363,18 @@ func deleteMemosTx(ctx context.Context, tx dbExecutor, memoIDs []int32) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM memo WHERE id IN `+clause, args...); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM memo_order WHERE memo_id IN `+clause, args...); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
 func deleteUserRowTx(ctx context.Context, tx dbExecutor, userID int32) error {
+	// Memo deletion triggers have finished; remove their final owner revision.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM memo_order_revision WHERE creator_id = `+deleteUserPlaceholder(1), userID); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, `DELETE FROM user WHERE id = `+deleteUserPlaceholder(1), userID)
 	return err
 }

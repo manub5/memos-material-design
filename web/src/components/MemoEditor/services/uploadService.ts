@@ -9,6 +9,8 @@ const DEFAULT_CHUNK_SIZE = 2 * 1024 * 1024;
 // The server allows eight unfinished uploads per user; stay well under it.
 const MAX_CONCURRENT_UPLOADS = 4;
 
+export type OnFileUploaded = (localFile: LocalFile, attachment: Attachment) => void;
+
 export const uploadService = {
   async uploadFile(localFile: LocalFile, signal?: AbortSignal): Promise<Attachment> {
     const { file, motionMedia } = localFile;
@@ -60,15 +62,20 @@ export const uploadService = {
     }
   },
 
-  async uploadFiles(localFiles: LocalFile[]): Promise<Attachment[]> {
+  async uploadFiles(localFiles: LocalFile[], onFileUploaded?: OnFileUploaded): Promise<Attachment[]> {
     const attachments: Attachment[] = new Array(localFiles.length);
     let next = 0;
     const worker = async () => {
       for (let index = next++; index < localFiles.length; index = next++) {
         attachments[index] = await this.uploadFile(localFiles[index]);
+        onFileUploaded?.(localFiles[index], attachments[index]);
       }
     };
-    await Promise.all(Array.from({ length: Math.min(MAX_CONCURRENT_UPLOADS, localFiles.length) }, worker));
+    // Keep successful uploads recoverable before a partial failure releases the
+    // save lock. Otherwise another worker could finish after a retry/unmount.
+    const results = await Promise.allSettled(Array.from({ length: Math.min(MAX_CONCURRENT_UPLOADS, localFiles.length) }, worker));
+    const failed = results.find((result) => result.status === "rejected");
+    if (failed?.status === "rejected") throw failed.reason;
     return attachments;
   },
 };

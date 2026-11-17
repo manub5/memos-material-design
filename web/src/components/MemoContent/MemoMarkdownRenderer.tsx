@@ -6,7 +6,9 @@ import { buildRehypePlugins, buildRemarkPlugins } from "@/components/MemoContent
 import { isMentionElement, isTagElement, isTaskListItemElement } from "@/types/markdown";
 import type { Attachment } from "@/types/proto/api/attachment_service_pb";
 import { lazyWithReload } from "@/utils/lazy";
+import type { ListMoveIndex } from "@/utils/list-move";
 import { resolveManagedAttachmentImageSource } from "@/utils/managed-attachment";
+import { rehypeListMoveAnchors } from "@/utils/rehype-plugins/rehype-list-move-anchors";
 import { CodeBlock } from "./CodeBlock";
 import { memoUrlTransform } from "./constants";
 import { MarkdownRenderContext, rootMarkdownRenderContext } from "./MarkdownRenderContext";
@@ -32,6 +34,7 @@ import { TaskListItem } from "./TaskListItem";
 import { TrustedIframe } from "./TrustedIframe";
 
 export interface MemoMarkdownRendererProps {
+  moveIndex?: ListMoveIndex;
   content: string;
   attachments?: Attachment[];
   resolvedMentionUsernames: Set<string>;
@@ -74,6 +77,7 @@ function getMentionUsername(node: Element, children?: ReactNode): string {
 }
 
 export const MemoMarkdownRendererCore = ({
+  moveIndex,
   content,
   attachments = [],
   resolvedMentionUsernames,
@@ -83,6 +87,7 @@ export const MemoMarkdownRendererCore = ({
   mathRemarkPlugins = [],
   mathRehypePlugins = [],
 }: MemoMarkdownRendererCoreProps) => {
+  const moveRehypePlugins: RehypePlugins = moveIndex ? [[rehypeListMoveAnchors, { index: moveIndex }]] : [];
   const markdownComponents: Components = {
     input: ({ node, ...inputProps }) => {
       if (node && isTaskListItemElement(node)) {
@@ -174,7 +179,7 @@ export const MemoMarkdownRendererCore = ({
     <MarkdownRenderContext.Provider value={rootMarkdownRenderContext}>
       <ReactMarkdown
         remarkPlugins={buildRemarkPlugins(mathRemarkPlugins)}
-        rehypePlugins={buildRehypePlugins(mathRehypePlugins)}
+        rehypePlugins={[...buildRehypePlugins(mathRehypePlugins), ...moveRehypePlugins]}
         urlTransform={memoUrlTransform}
         components={markdownComponents}
       >
@@ -210,5 +215,6 @@ export const MemoMarkdownRenderer = memo(
     previous.memoName === next.memoName &&
     previous.parentPage === next.parentPage &&
     previous.compact === next.compact &&
+    previous.moveIndex === next.moveIndex &&
     haveEqualResolvedMentions(previous.resolvedMentionUsernames, next.resolvedMentionUsernames),
 );

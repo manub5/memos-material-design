@@ -34,12 +34,30 @@ export const useMemoInit = ({
   useEffect(() => {
     if (initializedRef.current) return;
     initializedRef.current = true;
-    const key = cacheService.key(username, cacheKey);
+    const key = memo ? cacheService.editKey(username, memo.name) : cacheService.key(username, cacheKey);
 
     if (memo) {
       const initialState = memoService.fromMemo(memo);
-      cacheService.clear(key);
-      dispatch(actions.initMemo(initialState));
+      const draft = cacheService.loadDraft(key);
+      dispatch(
+        actions.initMemo(
+          draft.originalContent !== undefined
+            ? {
+                content: draft.content,
+                originalContent: draft.originalContent,
+                metadata: {
+                  ...initialState.metadata,
+                  attachments: draft.attachments,
+                  relations: draft.relations ?? initialState.metadata.relations,
+                  visibility: draft.visibility ?? initialState.metadata.visibility,
+                  space: draft.space,
+                  location: draft.location === null ? undefined : (draft.location ?? initialState.metadata.location),
+                },
+                timestamps: draft.timestamps ?? initialState.timestamps,
+              }
+            : initialState,
+        ),
+      );
     } else {
       const cachedDraft = cacheService.loadDraft(key);
       if (cachedDraft.content) {

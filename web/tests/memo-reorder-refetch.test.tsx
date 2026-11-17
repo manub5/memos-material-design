@@ -46,6 +46,50 @@ function pointer(target: Element | Document, type: string, y: number) {
 describe("manual reorder with cached pages", () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it.each([false, true])("retains editors while recovering an Aborted page (failed refresh: %s)", async (fails) => {
+    const memos = [create(MemoSchema, { name: "memos/a", content: "a", state: State.NORMAL })];
+    let recovering = false;
+    let release: (value: unknown) => void = () => {};
+    const refresh = new Promise((resolve) => {
+      release = resolve;
+    });
+    rpc.list.mockReset().mockImplementation(async (request) => {
+      if (request.pageToken) {
+        recovering = true;
+        throw new ConnectError("stale cursor", Code.Aborted);
+      }
+      if (recovering) {
+        await refresh;
+        if (fails) throw new ConnectError("offline", Code.Unavailable);
+        return { memos, nextPageToken: "" };
+      }
+      return { memos, nextPageToken: "stale" };
+    });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    const rendered = render(
+      <QueryClientProvider client={client}>
+        <PagedMemoList orderBy="manual" renderer={(memo) => <DraftCard memo={memo} />} />
+      </QueryClientProvider>,
+    );
+    const input = await screen.findByRole("textbox", { name: "draft memos/a" });
+    fireEvent.change(input, { target: { value: "unsaved" } });
+    input.focus();
+    fireEvent.scroll(window);
+    await waitFor(() => expect(recovering).toBe(true));
+    expect(screen.getByRole("textbox", { name: "draft memos/a" })).toBe(input);
+    expect(input).toHaveValue("unsaved");
+    expect(input).toHaveFocus();
+    await act(async () => {
+      release(undefined);
+      await refresh;
+    });
+    if (fails) await screen.findByRole("alert");
+    await waitFor(() => expect(screen.getByRole("textbox", { name: "draft memos/a" })).toBe(input));
+    expect(input).toHaveValue("unsaved");
+    rendered.unmount();
+    client.clear();
+  });
+
   it("keeps another card's editor and reports a refresh error after a saved move", async () => {
     rpc.toast.mockReset();
     const memos = ["a", "b"].map((id) => create(MemoSchema, { name: `memos/${id}`, content: id, state: State.NORMAL }));

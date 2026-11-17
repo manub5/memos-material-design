@@ -374,6 +374,9 @@ func deleteMemosTx(ctx context.Context, tx *sql.Tx, memoIDs []int32) error {
 }
 
 func deleteUserRowTx(ctx context.Context, tx *sql.Tx, userID int32) error {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM memo_order_revision WHERE creator_id = "+deleteUserPlaceholder(1), userID); err != nil {
+		return err
+	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM `user` WHERE id = "+deleteUserPlaceholder(1), userID)
 	return err
 }

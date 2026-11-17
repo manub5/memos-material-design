@@ -1,10 +1,13 @@
 import { EyeIcon } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
+import toast from "react-hot-toast";
 import ClampedSection from "@/components/ClampedSection";
 import { AttachmentGallery, MemoMetadataRows } from "@/components/MemoMetadata";
 import { separateAttachments } from "@/components/MemoMetadata/Attachment/attachmentHelpers";
 import { isReferenceRelation } from "@/components/MemoMetadata/Relation/relationHelpers";
 import { Button } from "@/components/ui/button";
+import { useUpdateMemo } from "@/hooks/useMemoQueries";
+import { handleError } from "@/lib/error";
 import { cn } from "@/lib/utils";
 import { useTranslate } from "@/utils/i18n";
 import { filterInlineManagedAttachments } from "@/utils/managed-attachment";
@@ -28,6 +31,23 @@ const BlurOverlay: React.FC<{ onClick?: () => void }> = ({ onClick }) => {
 
 const MemoBody: React.FC<MemoBodyProps> = ({ compact }) => {
   const { memo, parentPage, showBlurredContent, blurred, readonly, openEditor, openPreview, toggleBlurVisibility } = useMemoViewContext();
+  const t = useTranslate();
+  const updateMemo = useUpdateMemo({ retry: false });
+  const savingList = useRef(false);
+  const canReorder = !readonly && (!blurred || showBlurredContent);
+  const commitList = (content: string, expectedContent: string) => {
+    if (!canReorder || savingList.current || expectedContent !== memo.content) return;
+    savingList.current = true;
+    updateMemo.mutate(
+      { update: { name: memo.name, content }, updateMask: ["content"], expectedContent },
+      {
+        onError: (error) => handleError(error, toast.error, { fallbackMessage: t("memo.reorder-error") }),
+        onSettled: () => {
+          savingList.current = false;
+        },
+      },
+    );
+  };
 
   const { handleMemoContentClick, handleMemoContentDoubleClick } = useMemoHandlers({ readonly, openEditor, openPreview });
 
@@ -59,6 +79,7 @@ const MemoBody: React.FC<MemoBodyProps> = ({ compact }) => {
               onClick={handleMemoContentClick}
               onDoubleClick={handleMemoContentDoubleClick}
               compact={Boolean(compact)}
+              listReorder={canReorder ? { pending: updateMemo.isPending, onCommit: commitList } : undefined}
             />
             <AttachmentGallery visual={visual} onImagePreview={openPreview} />
             <MemoMetadataRows

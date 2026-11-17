@@ -1,9 +1,12 @@
-import { useRef } from "react";
+import { useContext, useRef } from "react";
+import toast from "react-hot-toast";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useUpdateMemo } from "@/hooks/useMemoQueries";
+import { handleError } from "@/lib/error";
 import { toggleTaskAtIndex } from "@/utils/markdown-manipulation";
 import { useMemoViewContext, useMemoViewDerived } from "../MemoView/MemoViewContext";
 import { TASK_LIST_ITEM_CLASS } from "./constants";
+import { ListReorderContext } from "./ListReorderContext";
 import type { ReactMarkdownProps } from "./markdown/types";
 
 interface TaskListItemProps extends React.InputHTMLAttributes<HTMLInputElement>, ReactMarkdownProps {
@@ -14,11 +17,13 @@ export const TaskListItem: React.FC<TaskListItemProps> = ({ checked, node: _node
   const { memo } = useMemoViewContext();
   const { readonly } = useMemoViewDerived();
   const checkboxRef = useRef<HTMLButtonElement>(null);
-  const { mutate: updateMemo } = useUpdateMemo();
+  const { mutate: updateMemo, isPending } = useUpdateMemo({ retry: false });
+  const reorder = useContext(ListReorderContext);
+  const disabled = readonly || isPending || reorder?.pending;
 
   const handleChange = async (newChecked: boolean) => {
     // Don't update if readonly or no memo
-    if (readonly || !memo) {
+    if (disabled || !memo) {
       return;
     }
 
@@ -56,19 +61,29 @@ export const TaskListItem: React.FC<TaskListItemProps> = ({ checked, node: _node
 
     // Update memo content using the string manipulation utility
     const newContent = toggleTaskAtIndex(memo.content, taskIndex, newChecked);
-    updateMemo({
-      update: {
-        name: memo.name,
-        content: newContent,
+    updateMemo(
+      {
+        update: {
+          name: memo.name,
+          content: newContent,
+        },
+        updateMask: ["content", "update_time"],
+        expectedContent: memo.content,
       },
-      updateMask: ["content", "update_time"],
-    });
+      { onError: (error) => handleError(error, toast.error) },
+    );
   };
 
   // Override the disabled prop from remark-gfm (which defaults to true).
   // `checked` is undefined for unchecked tasks; Base UI locks controlled/uncontrolled
   // mode at mount, so coerce to boolean to keep the checkbox always controlled.
   return (
-    <Checkbox ref={checkboxRef} checked={Boolean(checked)} disabled={readonly} onCheckedChange={handleChange} className={props.className} />
+    <Checkbox
+      ref={checkboxRef}
+      checked={Boolean(checked)}
+      disabled={Boolean(disabled)}
+      onCheckedChange={handleChange}
+      className={props.className}
+    />
   );
 };

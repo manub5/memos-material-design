@@ -1,21 +1,28 @@
 import { memo, useRef } from "react";
 import { useContentSearchTerms } from "@/contexts/MemoFilterContext";
 import { cn } from "@/lib/utils";
+import { useTranslate } from "@/utils/i18n";
+import { ListMoveFeedback } from "./ListMoveFeedback";
+import { ListReorderContext } from "./ListReorderContext";
 import { MemoMarkdownRenderer } from "./MemoMarkdownRenderer";
 import { useResolvedMentionUsernames } from "./MentionResolutionContext";
 import type { MemoContentProps } from "./types";
+import { useRenderedListReorder } from "./useRenderedListReorder";
 import { useSearchMatchHighlight } from "./useSearchMatchHighlight";
+import "./list-move.css";
 
 // Stateless markdown renderer. Truncation is not this component's concern — compact cards
 // are bounded by ClampedSection around the whole memo body; `compact` here only informs
 // the renderer (e.g. footnote links navigate to the detail page instead of scrolling,
 // since a collapsed card may hide the target).
 const MemoContent = (props: MemoContentProps) => {
+  const t = useTranslate();
   const { className, contentClassName, content, attachments, onClick, onDoubleClick } = props;
   const resolvedMentionUsernames = useResolvedMentionUsernames(content);
   // Whatever the page's search matched is painted here, without altering the rendered tree.
   const contentRef = useRef<HTMLDivElement>(null);
   useSearchMatchHighlight(contentRef, useContentSearchTerms());
+  const reorder = useRenderedListReorder(content, props.listReorder);
 
   return (
     <div className={`w-full flex flex-col justify-start items-start text-foreground ${className || ""}`}>
@@ -39,15 +46,20 @@ const MemoContent = (props: MemoContentProps) => {
         )}
         onMouseUp={onClick}
         onDoubleClick={onDoubleClick}
+        onPointerDown={reorder.onPointerDown}
       >
-        <MemoMarkdownRenderer
-          content={content}
-          attachments={attachments}
-          resolvedMentionUsernames={resolvedMentionUsernames}
-          memoName={props.memoName}
-          parentPage={props.parentPage}
-          compact={Boolean(props.compact)}
-        />
+        <ListReorderContext.Provider value={reorder.value}>
+          <MemoMarkdownRenderer
+            moveIndex={reorder.value?.index}
+            content={content}
+            attachments={attachments}
+            resolvedMentionUsernames={resolvedMentionUsernames}
+            memoName={props.memoName}
+            parentPage={props.parentPage}
+            compact={Boolean(props.compact)}
+          />
+        </ListReorderContext.Provider>
+        <ListMoveFeedback preview={reorder.feedback} label={t("editor.reorder-list-drop-target")} />
       </div>
     </div>
   );
