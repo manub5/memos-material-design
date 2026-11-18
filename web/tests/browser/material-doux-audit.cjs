@@ -30,12 +30,13 @@ async function fixture(page, contents = ["first", "second", "third"], options = 
   const moves = [];
   const updates = [];
   await page.addInitScript(
-    ({ token }) => {
+    ({ token, compact }) => {
       localStorage.setItem("memos_access_token", token);
       localStorage.setItem("memos_token_expires_at", new Date(Date.now() + 3_600_000).toISOString());
       localStorage.setItem("memos-locale", "en");
+      localStorage.setItem("memos-view-setting", JSON.stringify({ compactMode: compact, maxColumns: 1 }));
     },
-    { token: randomUUID() },
+    { token: randomUUID(), compact: Boolean(options.compact) },
   );
   await page.route("**/memos.api.*/*", async (route) => {
     const method = new URL(route.request().url()).pathname.split("/").at(-1);
@@ -635,19 +636,25 @@ async function slots(page) {
     const card = page.locator('[data-memo-reorder-item="memos/audit0"]');
     const handle = card.locator("[data-list-reorder-handle]").first();
     const target = card.locator("article").locator(anchor).last();
+    const originalItem = await handle.locator("..").boundingBox();
+    const originalHeight = (await card.locator("[data-memo-content]").boundingBox()).height;
     console.log(`Checking slot ${label}`);
     const response = page.waitForResponse((res) => res.url().endsWith("/memos.api.MemoService/UpdateMemo")).catch(() => null);
     await slotGesture(page, handle, target, side, async () => {
       assert.equal(updates.length, 0);
-      const slot = page.locator("[data-list-move-placeholder]");
+      const slot = card.locator('[data-list-move-source="true"]');
       await slot.waitFor();
       const before = await slot.boundingBox();
-      assert(before.height >= 40 && before.height <= 120);
+      assert(Math.abs(before.height - originalItem.height) < 1, "Keep the original item's natural height");
+      assert(
+        Math.abs((await card.locator("[data-memo-content]").boundingBox()).height - originalHeight) < 1,
+        "Preview must not enlarge the document",
+      );
       assert.equal(await card.locator('[data-list-move-source="true"]').count(), 1);
-      assert.equal(await page.locator("[data-list-move-ghost] button,[data-list-move-ghost] input").count(), 0);
+      assert.equal(await page.locator("[data-list-move-ghost],[data-list-move-placeholder]").count(), 0);
       await frames(page, 15);
       const after = await slot.boundingBox();
-      assert(Math.abs(before.y - after.y) < 1, "Stationary pointer must keep the space stable");
+      assert(Math.abs(before.y - after.y) < 1, "Stationary pointer must keep the original item stable");
       if (process.env.PW_ARTIFACT_DIR && label === "singleton-after")
         await page.screenshot({
           path: path.join(
@@ -681,9 +688,10 @@ async function editorSlots(page) {
     assert.equal(await page.locator(".cm-list-reorder-handle").count(), 1);
     await slotGesture(page, handle, page.locator(".cm-line").filter({ hasText: /^Texte$/ }), side, async () => {
       assert.equal(await page.evaluate(() => window.auditChanges), 0);
-      assert(await page.locator(".cm-list-move-source").count());
-      const slot = await page.locator(".cm-list-reorder-target").boundingBox();
-      assert(slot.height >= 40);
+      assert(await page.locator(".cm-list-move-hidden").count());
+      const slot = await page.locator("[data-list-move-item]").boundingBox();
+      assert(slot.height > 0);
+      assert.equal(await page.locator(".cm-list-reorder-target,[data-list-move-ghost]").count(), 0);
       if (process.env.PW_ARTIFACT_DIR)
         await page.screenshot({
           path: path.join(
@@ -706,6 +714,282 @@ async function editorSlots(page) {
   await editor.fill("- premier\n- deuxième");
   await frames(page);
   assert.equal(await page.locator(".cm-list-reorder-handle").count(), 2);
+}
+
+async function movingItem(page) {
+  const source =
+    "- [x] Une tâche assez longue pour vérifier que tout le texte reste visible quand on la déplace dans la note\n  - enfant attaché\n- voisin\n\nTexte final";
+  const { updates } = await fixture(page, [source]);
+  await page.evaluate(() => document.fonts.ready);
+  const card = page.locator('[data-memo-reorder-item="memos/audit0"]');
+  await card.locator("[data-list-reorder-handle]").first().waitFor();
+  await page.evaluate(() => {
+    window.auditDragTrace = [];
+    for (const type of ["pointerdown", "pointercancel", "lostpointercapture", "blur"])
+      window.addEventListener(
+        type,
+        (event) =>
+          window.auditDragTrace.push({ type, target: event.target instanceof Element ? event.target.outerHTML.slice(0, 300) : "window" }),
+        true,
+      );
+  });
+  const session = process.env.MEMOS_TEST_POINTER === "touch" ? await page.context().newCDPSession(page) : null;
+  const down = async (rect) => {
+    const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    if (session) await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    else {
+      await page.mouse.move(point.x, point.y);
+      await page.mouse.down();
+    }
+    return point;
+  };
+  const move = async (point) => {
+    if (session) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point] });
+    else await page.mouse.move(point.x, point.y, { steps: 8 });
+    await frames(page);
+  };
+  const cancel = async () => {
+    await page.keyboard.press("Escape");
+    if (session) await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    else await page.mouse.up();
+    await frames(page);
+  };
+  const handle = card.locator("[data-list-reorder-handle]").first();
+  const original = await handle.locator("..").boundingBox();
+  await handle.focus();
+  await page.evaluate(() => {
+    window.auditTaskDOM = [...document.querySelectorAll("[data-memo-content] li")];
+  });
+  const point = await down(await handle.boundingBox());
+  const distance = original.height + 40;
+  await move({ x: point.x, y: point.y + distance });
+  if (!(await card.locator('[data-list-move-source="true"]').count())) {
+    console.log("Missing drag source", await page.evaluate(() => window.auditDragTrace));
+    if (process.env.PW_ARTIFACT_DIR) await page.screenshot({ path: path.join(process.env.PW_ARTIFACT_DIR, "missing-drag-source.png") });
+    assert.fail("The pointer gesture did not activate the reading source");
+  }
+  const lifted = await card.locator('[data-list-move-source="true"]').boundingBox();
+  assert(Math.abs(lifted.y - original.y - distance) < 1, "The item itself must follow the grabbed point");
+  assert(Math.abs(lifted.width - original.width) < 1);
+  assert(Math.abs(lifted.height - original.height) < 1);
+  assert(
+    await page.evaluate(() => window.auditTaskDOM.every((node, i) => document.querySelectorAll("[data-memo-content] li")[i] === node)),
+  );
+  assert.equal(await page.locator("[data-list-move-placeholder],[data-list-move-ghost],[data-list-move-item]").count(), 0);
+  if (process.env.PW_ARTIFACT_DIR)
+    await page.screenshot({
+      path: path.join(
+        process.env.PW_ARTIFACT_DIR,
+        `moving-item-reading-${process.env.MEMOS_TEST_THEME}-${process.env.MEMOS_TEST_POINTER}-${process.env.MEMOS_TEST_DIRECTION}.png`,
+      ),
+    });
+  await cancel();
+  assert.equal(updates.length, 0);
+  assert(await handle.evaluate((element) => element === document.activeElement), "Escape restores focus to the original handle");
+  assert.equal(await card.getByRole("checkbox").first().isChecked(), true);
+
+  const editor = page.locator('.cm-content[contenteditable="true"]').first();
+  await editor.fill(source);
+  await editor.press("Control+Home");
+  await frames(page);
+  await observeEditor(page);
+  const from = await page.evaluate(() => {
+    const view = window.auditEditor,
+      itemEnd = view.state.doc.toString().indexOf("\n- voisin");
+    return {
+      top: view.documentTop + view.lineBlockAt(0).top,
+      height: view.lineBlockAt(itemEnd).bottom - view.lineBlockAt(0).top,
+      documentHeight: view.contentHeight,
+    };
+  });
+  const editorHandle = page.locator(".cm-list-reorder-handle").first();
+  await editorHandle.focus();
+  const editorPoint = await down(await editorHandle.boundingBox());
+  await move({ x: editorPoint.x, y: editorPoint.y + from.height + 40 });
+  const preview = page.locator("[data-list-move-item]");
+  const bounds = await preview.boundingBox();
+  assert(Math.abs(bounds.y - from.top - from.height - 40) < 1);
+  assert(Math.abs(bounds.height - from.height) < 2, "Preview must keep natural wrapping and height");
+  assert((await preview.innerText()).includes("enfant attaché"));
+  assert.equal(await page.locator(".cm-list-reorder-target,[data-list-move-placeholder],[data-list-move-ghost]").count(), 0);
+  assert.equal(await page.evaluate(() => window.auditEditor.state.doc.toString()), source);
+  assert.equal(await page.evaluate(() => window.auditChanges), 0);
+  assert(Math.abs((await page.evaluate(() => window.auditEditor.contentHeight)) - from.documentHeight) < 1);
+  if (process.env.PW_ARTIFACT_DIR)
+    await page.screenshot({
+      path: path.join(
+        process.env.PW_ARTIFACT_DIR,
+        `moving-item-editor-${process.env.MEMOS_TEST_THEME}-${process.env.MEMOS_TEST_POINTER}-${process.env.MEMOS_TEST_DIRECTION}.png`,
+      ),
+    });
+  await cancel();
+  assert.equal(await page.locator("[data-list-move-item],.cm-list-move-hidden").count(), 0);
+  assert(await editorHandle.evaluate((element) => element === document.activeElement), "Escape restores the editor handle focus");
+  assert.equal(await page.evaluate(() => window.auditChanges), 0);
+  if (session) await session.detach();
+}
+
+async function dragBoundaries(page) {
+  const selected = process.env.MEMOS_BOUNDARY_CASE;
+  const begin = async (handle) => {
+    const rect = await handle.boundingBox();
+    const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+    const session = process.env.MEMOS_TEST_POINTER === "touch" ? await page.context().newCDPSession(page) : null;
+    if (session) await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    else {
+      await page.mouse.move(point.x, point.y);
+      await page.mouse.down();
+    }
+    return {
+      point,
+      async move(y) {
+        if (session) await session.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: point.x, y }] });
+        else await page.mouse.move(point.x, y, { steps: 8 });
+        await frames(page);
+      },
+      async cancel() {
+        await page.keyboard.press("Escape");
+        if (session) {
+          await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+          await session.detach();
+        } else await page.mouse.up();
+        await frames(page);
+      },
+    };
+  };
+  if (!selected || selected === "clip") {
+    await fixture(page, [Array.from({ length: 80 }, (_, i) => `- ligne ${i}`).join("\n")], { compact: true });
+    const card = page.locator('[data-memo-reorder-item="memos/audit0"]');
+    await card.getByRole("button", { name: /Show more/ }).waitFor();
+    const handle = card.locator("[data-list-reorder-handle]").first();
+    const edge = await handle.evaluate((element) => {
+      for (let parent = element.parentElement; parent; parent = parent.parentElement) {
+        if (getComputedStyle(parent).overflowY === "hidden" && parent.scrollHeight > parent.clientHeight)
+          return parent.getBoundingClientRect().bottom;
+      }
+      throw new Error("Expected a collapsed memo");
+    });
+    const gesture = await begin(handle);
+    await gesture.move(edge - 4);
+    const ratio = await card.locator('[data-list-move-source="true"]').evaluate(
+      (element) =>
+        new Promise((resolve) => {
+          const observer = new IntersectionObserver((entries) => {
+            resolve(entries[0].intersectionRatio);
+            observer.disconnect();
+          });
+          observer.observe(element);
+        }),
+    );
+    console.log("Collapsed source intersection", ratio);
+    await gesture.cancel();
+    assert(ratio > 0.99, "The original item must not be clipped by the collapsed card");
+  }
+  if (!selected || selected === "scroll") {
+    const source =
+      Array.from({ length: 25 }, (_, i) => `- ligne ${i}`).join("\n") +
+      "\n- grand item\n" +
+      Array.from({ length: 10 }, () => "  continuation de l’élément").join("\n");
+    await fixture(page, [source]);
+    const card = page.locator('[data-memo-reorder-item="memos/audit0"]');
+    const more = card.getByRole("button", { name: /Show more/ });
+    if (await more.count()) await more.click();
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+    await frames(page);
+    const initial = await page.evaluate(() => ({ height: document.documentElement.scrollHeight, scroll: window.scrollY }));
+    const gesture = await begin(card.locator("[data-list-reorder-handle]").last());
+    await gesture.move(page.viewportSize().height - 8);
+    await frames(page, 40);
+    const during = await page.evaluate(() => ({ height: document.documentElement.scrollHeight, scroll: window.scrollY }));
+    console.log("End-of-document scroll", { initial, during });
+    await gesture.cancel();
+    assert(during.height <= initial.height + 1, "Moving the source must not inflate scrollHeight");
+    assert(during.scroll <= initial.scroll + 1, "Auto-scroll must stop at the neutral document end");
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollHeight),
+      initial.height,
+      "Cancel restores the neutral scrolling extent",
+    );
+  }
+  if (!selected || selected === "virtual") {
+    await fixture(page);
+    const source =
+      "- parent\n" +
+      Array.from({ length: 85 }, (_, i) => `  - enfant ${i}`).join("\n") +
+      "\n" +
+      Array.from({ length: 80 }, (_, i) => `- après ${i}`).join("\n");
+    const editor = page.locator('.cm-content[contenteditable="true"]').first();
+    await editor.fill(source);
+    await editor.press("Control+Home");
+    await frames(page);
+    await observeEditor(page);
+    const origin = await page.evaluate(() => {
+      const view = window.auditEditor,
+        text = view.state.doc.toString();
+      window.auditNeutralDragLines = new Map(
+        Array.from({ length: view.state.doc.lines }, (_, i) => {
+          const line = view.state.doc.line(i + 1),
+            block = view.lineBlockAt(line.from);
+          return [line.from, { top: block.top, bottom: block.bottom }];
+        }),
+      );
+      return {
+        height: view.lineBlockAt(text.indexOf("\n- après 0")).bottom - view.lineBlockAt(0).top,
+        target: text.indexOf("- après 45"),
+        documentHeight: view.contentHeight,
+      };
+    });
+    assert(origin.height > 1200, "Exercise a source taller than CodeMirror's virtualization margin");
+    const gesture = await begin(page.locator(".cm-list-reorder-handle").first());
+    await page.evaluate(({ target }) => {
+      const view = window.auditEditor;
+      view.scrollDOM.scrollTop = view.documentTop + view.scrollDOM.scrollTop + view.lineBlockAt(target).top - 360;
+    }, origin);
+    await frames(page);
+    await gesture.move(360);
+    await page.locator("[data-list-move-item][data-list-move-slot]").waitFor();
+    const target = await page.locator("[data-list-move-item]").getAttribute("data-list-move-slot");
+    const projection = await page.evaluate(
+      ({ height, slot }) => {
+        const view = window.auditEditor,
+          match = /:(\d+):(before|after)$/.exec(slot),
+          position = Number(match[1]);
+        const at = window.auditNeutralDragLines.get(position)[match[2] === "before" ? "top" : "bottom"];
+        const line = view.state.doc.lineAt(position);
+        const expected = view.state.doc.line(Math.max(1, line.number - 1)).text;
+        view.scrollDOM.scrollTop = view.documentTop + view.scrollDOM.scrollTop + at - height - 100;
+        return { expected, slot };
+      },
+      { height: origin.height, slot: target },
+    );
+    await frames(page);
+    await gesture.move(150);
+    await frames(page, 10);
+    const visible = await page
+      .locator(".cm-content .cm-line")
+      .evaluateAll(
+        (lines, expected) =>
+          lines
+            .filter((line) => line.textContent === expected)
+            .map((line) => ({ text: line.textContent, top: line.getBoundingClientRect().top })),
+        projection.expected,
+      );
+    console.log("Projected neighbor", { projection, visible });
+    const scroller = await page.locator(".cm-scroller").first().boundingBox();
+    assert(
+      visible.some((line) => line.top >= scroller.y && line.top < scroller.y + scroller.height),
+      "Projected neighbor must actually occupy the visible viewport",
+    );
+    assert(
+      Math.abs((await page.evaluate(() => window.auditEditor.contentHeight)) - origin.documentHeight) < 1,
+      "Layout projection conserves document height",
+    );
+    await gesture.cancel();
+    assert(visible.length, "A neighbor painted inside the viewport must not be missing due to canonical virtualization");
+    assert.equal(await page.evaluate(() => window.auditEditor.state.doc.toString()), source);
+    assert.equal(await page.evaluate(() => window.auditChanges), 0);
+    assert.equal(await page.locator(".cm-list-move-space,.cm-list-move-hidden,[data-list-move-item]").count(), 0);
+  }
 }
 
 (async () => {
@@ -738,6 +1022,8 @@ async function editorSlots(page) {
       "rendered-permissions": renderedPermissions,
       slots,
       "editor-slots": editorSlots,
+      "moving-item": movingItem,
+      "drag-boundaries": dragBoundaries,
     };
     assert(only in scenarios, "Unknown scenario");
     await scenarios[only](page);

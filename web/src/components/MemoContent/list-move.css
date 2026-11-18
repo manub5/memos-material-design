@@ -1,39 +1,30 @@
-.list-move-placeholder {
-  position: fixed;
-  z-index: 45;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  border: 1.5px dashed var(--primary);
-  border-radius: var(--radius);
-  background: var(--accent);
-  color: var(--accent-foreground);
-  font-size: 0.875rem;
-}
-.list-move-ghost {
+.list-move-item {
   position: fixed;
   z-index: 50;
-  max-width: min(28rem, calc(100vw - 2rem));
-  max-height: 8rem;
-  overflow: hidden;
+  display: flex;
   pointer-events: none;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  padding: 0.75rem 1rem;
-  border: 1px solid var(--primary);
+  outline: 1px solid var(--primary);
   border-radius: var(--radius);
   background: var(--accent);
   color: var(--accent-foreground);
-  box-shadow: 0 8px 24px color-mix(in srgb, var(--foreground) 16%, transparent);
+}
+.list-move-grip {
+  flex: 0 0 24px;
+  text-align: center;
+}
+.list-move-text {
+  flex: 1;
+  min-width: 0;
 }
 [data-list-move-source="true"] {
+  position: relative;
+  z-index: 50;
+  pointer-events: none;
   border-radius: calc(var(--radius) - 3px);
   background: var(--accent);
   color: var(--accent-foreground);
   outline: 1px solid var(--primary);
   outline-offset: 1px;
-}
-[data-list-reorder-from] > [data-list-reorder-handle] {
-  top: var(--list-move-before-space, 0px);
 }

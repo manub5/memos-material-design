@@ -1,8 +1,6 @@
 import { memo, useRef } from "react";
 import { useContentSearchTerms } from "@/contexts/MemoFilterContext";
 import { cn } from "@/lib/utils";
-import { useTranslate } from "@/utils/i18n";
-import { ListMoveFeedback } from "./ListMoveFeedback";
 import { ListReorderContext } from "./ListReorderContext";
 import { MemoMarkdownRenderer } from "./MemoMarkdownRenderer";
 import { useResolvedMentionUsernames } from "./MentionResolutionContext";
@@ -16,7 +14,6 @@ import "./list-move.css";
 // the renderer (e.g. footnote links navigate to the detail page instead of scrolling,
 // since a collapsed card may hide the target).
 const MemoContent = (props: MemoContentProps) => {
-  const t = useTranslate();
   const { className, contentClassName, content, attachments, onClick, onDoubleClick } = props;
   const resolvedMentionUsernames = useResolvedMentionUsernames(content);
   // Whatever the page's search matched is painted here, without altering the rendered tree.
@@ -59,7 +56,6 @@ const MemoContent = (props: MemoContentProps) => {
             compact={Boolean(props.compact)}
           />
         </ListReorderContext.Provider>
-        <ListMoveFeedback preview={reorder.feedback} label={t("editor.reorder-list-drop-target")} />
       </div>
     </div>
   );

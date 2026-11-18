@@ -1,17 +1,15 @@
 import { type PointerEvent as ReactPointerEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { pickListDropSlot } from "@/utils/list-drop-slots";
+import { listDragOffset, listDragSlotY, pickListDropSlot } from "@/utils/list-drop-slots";
 import { createListMoveIndex, type ListMoveChange, type ListMoveSlot, moveListItem } from "@/utils/list-move";
-import type { ListMovePreview } from "./ListMoveFeedback";
 import type { RenderedListReorderContextValue } from "./ListReorderContext";
 import type { MemoContentProps } from "./types";
 
 interface PreviewState {
   activeFrom: number;
   target?: { slotId: string };
-  feedback: ListMovePreview;
 }
 
-/** The task DOM stays in source order; only presentation opens an insertion space. */
+/** Move the original item and its neighbors visually, keeping canonical task DOM order. */
 export function useRenderedListReorder(content: string, options?: MemoContentProps["listReorder"]) {
   const enabled = Boolean(options);
   const index = useMemo(() => (enabled ? createListMoveIndex(content) : null), [content, enabled]);
@@ -34,7 +32,21 @@ export function useRenderedListReorder(content: string, options?: MemoContentPro
       owner = root.ownerDocument,
       win = owner.defaultView!;
     const source = handle.closest<HTMLElement>("li")!;
-    const text = source.textContent?.trim() ?? "";
+    const sourceParent = source.parentElement!;
+    const liftStyles = [
+      ...["position", "top", "left", "width"].map((property) => ({ element: source, property })),
+      { element: sourceParent, property: "min-height" },
+    ].map(({ element, property }) => ({
+      element,
+      property,
+      value: element.style.getPropertyValue(property),
+      priority: element.style.getPropertyPriority(property),
+    }));
+    let lifted = false;
+    const focused = source.contains(owner.activeElement) ? (owner.activeElement as HTMLElement) : null;
+    const grabOffset = event.clientY - source.getBoundingClientRect().top;
+    const originalInert = source.inert;
+    const originalSlot = root.getAttribute("data-list-move-slot");
     const id = event.pointerId,
       startX = event.clientX,
       startY = event.clientY;
@@ -43,18 +55,31 @@ export function useRenderedListReorder(content: string, options?: MemoContentPro
       active = false,
       frame = 0;
     let destination: ListMoveSlot | undefined;
-    let gap:
-      | { element: HTMLElement; property: string; value: string; priority: string; rect: DOMRect; height: number; beforeValue: string }
-      | undefined;
+    let gap: { top: number; bottom: number } | undefined;
+    const translations = new Map<HTMLElement, { value: string; priority: string }>();
     const cache = new Map<string, ListMoveChange | null>();
     const current = () => latest.current.content === content && latest.current.options && !latest.current.options.pending;
-    const restoreGap = () => {
-      if (!gap) return;
-      if (gap.value) gap.element.style.setProperty(gap.property, gap.value, gap.priority);
-      else gap.element.style.removeProperty(gap.property);
-      if (gap.beforeValue) gap.element.style.setProperty("--list-move-before-space", gap.beforeValue);
-      else gap.element.style.removeProperty("--list-move-before-space");
-      gap = undefined;
+    const restoreTranslations = () => {
+      for (const [element, style] of translations) {
+        if (style.value) element.style.setProperty("translate", style.value, style.priority);
+        else element.style.removeProperty("translate");
+      }
+    };
+    const restoreLift = () => {
+      if (!lifted) return;
+      for (const { element, property, value, priority } of liftStyles) {
+        if (value) element.style.setProperty(property, value, priority);
+        else element.style.removeProperty(property);
+      }
+      lifted = false;
+    };
+    const translate = (element: HTMLElement, offset: number) => {
+      if (!translations.has(element))
+        translations.set(element, {
+          value: element.style.getPropertyValue("translate"),
+          priority: element.style.getPropertyPriority("translate"),
+        });
+      element.style.setProperty("translate", `0px ${offset}px`);
     };
     const anchor = (slot: ListMoveSlot) => {
       let element =
@@ -78,50 +103,36 @@ export function useRenderedListReorder(content: string, options?: MemoContentPro
       }
       return at >= 0 && at <= win.innerHeight;
     };
-    const feedback = (rect?: DOMRect, height = 0) => {
+    const feedback = () => {
       const next: PreviewState = {
         activeFrom: from,
         target: destination ? { slotId: destination.id } : undefined,
-        feedback: {
-          text,
-          x: Math.max(8, Math.min(x + 18, win.innerWidth - Math.min(360, win.innerWidth - 32) - 8)),
-          y: Math.max(8, Math.min(y + 18, win.innerHeight - 130)),
-          left: rect?.left ?? 0,
-          top: rect?.top ?? 0,
-          width: rect?.width ?? 0,
-          height,
-        },
       };
-      setPreview((previous) =>
-        previous?.target?.slotId === next.target?.slotId &&
-        previous?.feedback.x === next.feedback.x &&
-        previous?.feedback.y === next.feedback.y &&
-        previous?.feedback.top === next.feedback.top &&
-        previous?.feedback.left === next.feedback.left &&
-        previous?.feedback.width === next.feedback.width &&
-        previous?.feedback.height === next.feedback.height
-          ? previous
-          : next,
-      );
+      setPreview((previous) => (previous?.activeFrom === from && previous?.target?.slotId === next.target?.slotId ? previous : next));
     };
     const locate = () => {
       if (!current()) return;
-      let neutralY = y;
-      // The open space owns its target until the pointer leaves it; its own
-      // layout shift must never send the pointer back to another destination.
-      if (gap) {
-        const bounds = gap.element.getBoundingClientRect();
-        const top = destination?.side === "before" ? bounds.top : bounds.bottom - gap.height;
-        const rect = new DOMRect(gap.rect.left, top, gap.rect.width, gap.height);
-        if (x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom) {
-          feedback(rect, gap.height);
-          return;
-        }
-        if (y > rect.bottom) neutralY -= gap.height;
-      }
-      restoreGap();
-      destination = undefined;
+      restoreTranslations();
+      restoreLift();
+      const sourceBounds = source.getBoundingClientRect();
+      const parentBounds = sourceParent.getBoundingClientRect();
+      const sourceStyle = win.getComputedStyle(source);
+      const marginTop = Number.parseFloat(sourceStyle.marginTop) || 0;
+      const marginLeft = Number.parseFloat(sourceStyle.marginLeft) || 0;
+      const height = sourceBounds.height;
       const rootBounds = root.getBoundingClientRect();
+      const units = new Set<HTMLElement>();
+      for (const sibling of index.items) {
+        if (sibling.from === from || (item.depth ? sibling.listFrom !== item.listFrom : sibling.depth !== 0)) continue;
+        const element = root.querySelector<HTMLElement>(`li[data-list-reorder-from="${sibling.from}"]`);
+        if (element && !source.contains(element)) units.add(element);
+      }
+      if (!item.depth)
+        for (const block of root.children) {
+          if (block instanceof win.HTMLElement && block !== source && !block.querySelector("li[data-list-reorder-from]"))
+            units.add(block as HTMLElement);
+        }
+      const unitBounds = [...units].map((element) => ({ element, bounds: element.getBoundingClientRect() }));
       const entries = index.slots
         .flatMap((slot) => {
           if (item.depth && slot.listFrom !== item.listFrom) return [];
@@ -130,13 +141,9 @@ export function useRenderedListReorder(content: string, options?: MemoContentPro
           if (!element) return [];
           const rect = element.getBoundingClientRect();
           const at = slot.side === "before" ? rect.top : rect.bottom;
-          return isVisible(element, at) ? [{ slot, element, rect, at }] : [];
+          return isVisible(element, at) ? [{ slot, originalAt: at, at: listDragSlotY(at, sourceBounds) }] : [];
         })
         .sort((a, b) => a.at - b.at);
-      if (!entries.length) {
-        feedback();
-        return;
-      }
       const groups: (typeof entries)[] = [];
       for (const entry of entries) {
         if (groups.length && Math.abs(groups.at(-1)![0].at - entry.at) < 1) groups.at(-1)!.push(entry);
@@ -146,43 +153,56 @@ export function useRenderedListReorder(content: string, options?: MemoContentPro
         id: group[0].slot.id,
         left: rootBounds.left,
         right: rootBounds.right,
-        top: i ? (groups[i - 1][0].at + group[0].at) / 2 : group[0].at - 24,
-        bottom: i < groups.length - 1 ? (group[0].at + groups[i + 1][0].at) / 2 : group[0].at + 24,
+        top: i ? (groups[i - 1][0].at + group[0].at) / 2 : group[0].at - height - 24,
+        bottom: i < groups.length - 1 ? (group[0].at + groups[i + 1][0].at) / 2 : group[0].at + height + 24,
       }));
-      const selected = pickListDropSlot(bands, x, neutralY);
+      const oldTarget = destination && entries.find((entry) => entry.slot.id === destination!.id);
+      gap = oldTarget ? { top: oldTarget.at, bottom: oldTarget.at + height } : sourceBounds;
+      const insideGap = oldTarget && x >= rootBounds.left && x <= rootBounds.right && y >= gap.top && y <= gap.bottom;
+      const neutralY = y > gap.bottom ? y - height : y;
+      const selected = insideGap
+        ? destination!.id
+        : !destination && y >= sourceBounds.top && y <= sourceBounds.bottom
+          ? null
+          : pickListDropSlot(bands, x, neutralY);
       const candidates = groups.find((group) => group[0].slot.id === selected);
-      const target = candidates?.find((entry) => {
-        if (!cache.has(entry.slot.id)) cache.set(entry.slot.id, index.move(from, entry.slot.id));
-        return cache.get(entry.slot.id);
-      });
-      if (!target) {
-        feedback();
-        return;
+      const target = insideGap
+        ? oldTarget
+        : candidates?.find((entry) => {
+            if (!cache.has(entry.slot.id)) cache.set(entry.slot.id, index.move(from, entry.slot.id));
+            return cache.get(entry.slot.id);
+          });
+      destination = target?.slot;
+      if (destination) root.setAttribute("data-list-move-slot", destination.id);
+      else root.removeAttribute("data-list-move-slot");
+      // A viewport-fixed original item escapes compact-card clipping and does
+      // not enlarge any scrolling overflow area. Keep its parent's layout size.
+      sourceParent.style.setProperty("min-height", `${parentBounds.height}px`);
+      source.style.position = "fixed";
+      source.style.top = `${sourceBounds.top - marginTop}px`;
+      source.style.left = `${sourceBounds.left - marginLeft}px`;
+      source.style.width = `${sourceBounds.width}px`;
+      // The first item's collapsed top margin can stop contributing when it
+      // leaves flow. Preserve the parent's bottom edge as well as its height.
+      sourceParent.style.setProperty("min-height", `${parentBounds.bottom - sourceParent.getBoundingClientRect().top}px`);
+      lifted = true;
+      for (const { element, bounds } of unitBounds) {
+        const offset = bounds.top + listDragOffset(bounds, sourceBounds, target?.originalAt) - element.getBoundingClientRect().top;
+        if (offset) translate(element, offset);
       }
-      destination = target.slot;
-      const height = Math.min(120, Math.max(40, source.getBoundingClientRect().height));
-      const property = destination.side === "before" ? "padding-block-start" : "padding-block-end";
-      const element = target.element;
-      const value = element.style.getPropertyValue(property),
-        priority = element.style.getPropertyPriority(property);
-      const padding = Number.parseFloat(win.getComputedStyle(element).getPropertyValue(property)) || 0;
-      const beforeValue = element.style.getPropertyValue("--list-move-before-space");
-      if (destination.side === "before") element.style.setProperty("--list-move-before-space", `${height}px`);
-      element.style.setProperty(property, `${padding + height}px`, "important");
-      const bounds = element.getBoundingClientRect();
-      const rect = new DOMRect(
-        rootBounds.left,
-        destination.side === "before" ? bounds.top : bounds.bottom - height,
-        rootBounds.width,
-        height,
-      );
-      gap = { element, property, value, priority, rect, height, beforeValue };
-      feedback(rect, height);
+      translate(source, y - grabOffset - sourceBounds.top);
+      source.inert = true;
+      feedback();
     };
     const finish = () => {
       cleanup.current = null;
       win.cancelAnimationFrame(frame);
-      restoreGap();
+      restoreTranslations();
+      restoreLift();
+      source.inert = originalInert;
+      if (focused?.isConnected && owner.activeElement === owner.body) focused.focus({ preventScroll: true });
+      if (originalSlot === null) root.removeAttribute("data-list-move-slot");
+      else root.setAttribute("data-list-move-slot", originalSlot);
       owner.removeEventListener("pointermove", move, true);
       owner.removeEventListener("pointerup", up, true);
       owner.removeEventListener("pointercancel", cancel, true);
@@ -262,5 +282,5 @@ export function useRenderedListReorder(content: string, options?: MemoContentPro
     () => (index && options ? { index, pending: options.pending, activeFrom: preview?.activeFrom, target: preview?.target } : null),
     [index, options?.pending, preview?.activeFrom, preview?.target?.slotId],
   );
-  return { value, onPointerDown, feedback: preview?.feedback ?? null };
+  return { value, onPointerDown };
 }

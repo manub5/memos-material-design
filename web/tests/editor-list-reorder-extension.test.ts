@@ -35,6 +35,13 @@ function setup(readOnly = false, lineSeparator?: string) {
     top: view.state.doc.lineAt(pos).number * 30,
     bottom: view.state.doc.lineAt(pos).number * 30 + 20,
   }));
+  vi.spyOn(view, "lineBlockAt").mockImplementation(
+    (pos) =>
+      ({
+        top: view.state.doc.lineAt(pos).number * 30 - view.documentTop,
+        bottom: view.state.doc.lineAt(pos).number * 30 + 20 - view.documentTop,
+      }) as ReturnType<EditorView["lineBlockAt"]>,
+  );
   vi.spyOn(view.scrollDOM, "getBoundingClientRect").mockReturnValue({
     top: 0,
     bottom: 200,
@@ -51,7 +58,8 @@ function setup(readOnly = false, lineSeparator?: string) {
 function pointer(target: EventTarget, type: string, y: number, pointerType = "mouse") {
   const event = new Event(type, { bubbles: true, cancelable: true });
   Object.assign(event, { pointerId: 7, pointerType, button: 0, isPrimary: true, clientX: 20, clientY: y });
-  target.dispatchEvent(event);
+  // Native pointer capture belongs to the stable editor, not its virtualized handle.
+  (target instanceof HTMLElement && !target.isConnected ? document : target).dispatchEvent(event);
   return event;
 }
 function start(view: EditorView, type = "mouse", from = 0) {
@@ -73,13 +81,36 @@ describe("CodeMirror list pointer handles", () => {
     const handle = start(view);
     pointer(handle, "pointermove", 115);
     expect(view.state.doc.toString()).toBe(source);
-    expect(view.dom.querySelector(".cm-list-reorder-target")).not.toBeNull();
-    expect(view.dom.querySelector(".cm-list-move-source")).not.toBeNull();
+    expect(view.dom.querySelector(".cm-list-reorder-target")).toBeNull();
+    expect(view.dom.querySelector(".cm-list-move-hidden")).not.toBeNull();
     pointer(handle, "pointerup", 115);
     expect(view.state.doc.toString()).toBe("paragraphe\n\n- seul");
     expect(onChange).toHaveBeenCalledTimes(1);
     undo(view);
     expect(view.state.doc.toString()).toBe(source);
+  });
+  it("shows one full-size moving item with an invisible layout space and no document mutation", () => {
+    const { view, onChange } = setup();
+    const handle = start(view);
+    pointer(handle, "pointermove", 48);
+    const preview = document.querySelector<HTMLElement>("[data-list-move-item]")!;
+    expect(preview).not.toBeNull();
+    expect(preview.style.top).toBe("38px");
+    expect(preview.querySelector(".list-move-text")).toHaveTextContent("- a");
+    expect(preview).toHaveAttribute("inert");
+    pointer(handle, "pointermove", 115);
+    expect(preview.style.top).toBe("105px");
+    expect(view.dom.querySelector(".cm-list-reorder-target")).toBeNull();
+    expect(document.querySelector("[data-list-move-ghost]")).toBeNull();
+    expect(view.dom.querySelector<HTMLElement>(".cm-list-move-hidden")?.style.visibility).toBe("hidden");
+    const space = view.dom.querySelector<HTMLElement>(".cm-list-move-space");
+    expect(space?.style.height).toBe("20px");
+    expect(space?.style.visibility).toBe("hidden");
+    expect(view.state.doc.toString()).toBe("- a\n- b\n- c");
+    expect(onChange).not.toHaveBeenCalled();
+    pointer(handle, "pointercancel", 115);
+    expect(document.querySelector("[data-list-move-item]")).toBeNull();
+    expect(view.dom.querySelector(".cm-list-move-hidden")).toBeNull();
   });
   it("captures on the stable editor instead of the recyclable gutter marker", () => {
     const { view, onChange } = setup();
@@ -139,7 +170,7 @@ describe("CodeMirror list pointer handles", () => {
       frames.shift()!(i * 16);
     }
     expect(validate).toHaveBeenCalledTimes(1);
-    pointer(handle, "pointermove", 85);
+    pointer(handle, "pointermove", 65);
     expect(validate).toHaveBeenCalledTimes(2);
     pointer(handle, "pointermove", 115);
     expect(validate).toHaveBeenCalledTimes(2);
@@ -217,7 +248,8 @@ describe("CodeMirror list pointer handles", () => {
     expect(view.dom.setPointerCapture).toHaveBeenCalledWith(7);
     pointer(handle, "pointermove", 115, type);
     expect(onChange).not.toHaveBeenCalled();
-    expect(view.dom.querySelector(".cm-list-reorder-target")?.textContent).toBe("Drop here");
+    expect(view.dom.querySelector(".cm-list-reorder-target")).toBeNull();
+    expect(document.querySelector("[data-list-move-item] .list-move-text")).toHaveTextContent("- a");
     pointer(handle, "pointerup", 115, type);
     expect(view.state.doc.toString()).toBe("- b\n- c\n- a");
     expect(onChange).toHaveBeenCalledExactlyOnceWith("- b\n- c\n- a");

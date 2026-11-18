@@ -68,23 +68,8 @@
   & .cm-list-reorder-handle[aria-pressed="true"] {
     cursor: grabbing;
   }
-  & .cm-list-reorder-target {
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 1.5px dashed var(--primary);
-    border-radius: calc(var(--radius) - 2px);
-    color: var(--accent-foreground);
-    background: var(--accent);
-    font-size: 0.875rem;
-    pointer-events: none;
-  }
-  & .cm-list-move-source {
-    background: var(--accent);
-    color: var(--accent-foreground);
-    outline: 1px solid var(--primary);
-    outline-offset: -1px;
+  & .cm-list-move-hidden {
+    visibility: hidden;
   }
 
   & .cm-dropCursor {

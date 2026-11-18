@@ -28,8 +28,10 @@ lorsque `DISPLAY` est disponible, sinon il tourne sans affichage.
 - `rendered` et `rendered-cases` : déplacement en lecture, tâches, numérotation et sous-listes.
 - `rendered-scroll` : auto-défilement puis annulation sans écriture.
 - `rendered-permissions` : aucune poignée sur un mémo non modifiable.
-- `slots` : item isolé avant/après paragraphe, interstice, numérotation, jonction compatible, sous-arbre et marqueurs incompatibles ; espace stable et une seule écriture conditionnelle.
+- `slots` : item isolé avant/après paragraphe, interstice, numérotation, jonction compatible, sous-arbre et marqueurs incompatibles ; item mobile stable, hauteur documentaire inchangée et une seule écriture conditionnelle.
 - `editor-slots` : parité CodeMirror avant/après paragraphe, document inchangé pendant l’aperçu, une transaction et undo exact.
+- `moving-item` : le véritable item suit la poignée en lecture, sans réordonner le DOM des tâches ; aperçu CodeMirror unique, source masquée, voisins déplacés sans modifier le document. Texte long, enfants attachés, dimensions naturelles, état coché et focus restitué par Échap sont vérifiés.
+- `drag-boundaries` : clipping de carte repliée, stabilité du `scrollHeight` en fin de document et voisins CodeMirror réellement virtualisés après déplacement d’un sous-arbre de plus de 1 200 px. `MEMOS_BOUNDARY_CASE=clip|scroll|virtual` permet de cibler une régression ; sans filtre, les trois sont exécutées.
 
 Ces modes interceptent les RPC. Le format JSON du transport est imposé
 uniquement dans la réponse du module Vite interceptée, sans modification des
@@ -38,11 +40,11 @@ sources. Ils ne prouvent pas la persistance serveur.
 Variables complémentaires : `MEMOS_TEST_WIDTH` (1440 par défaut),
 `MEMOS_TEST_DIRECTION` (`ltr` ou `rtl`), `MEMOS_TEST_THEME` (`default`,
 `default-dark`, `paper`, `system`), `MEMOS_TEST_POINTER=touch` pour les scénarios
-`empty`, `rendered`, `rendered-cases`, `slots` et `editor-slots`. Le tactile utilise CDP, pas un téléphone physique. `system` vérifie le
+`empty`, `rendered`, `rendered-cases`, `slots`, `editor-slots`, `moving-item` et `drag-boundaries`. Le tactile utilise CDP, pas un téléphone physique. `system` vérifie le
 passage sombre → clair avec l’éditeur ouvert ; le RTL est appliqué au DOM, pas
 une validation des traductions arabes. Chaque scénario vérifie aussi l’absence
 d’erreur JavaScript et de débordement horizontal.
-`PW_ARTIFACT_DIR`, s’il est défini et existe, reçoit les captures d’aperçu des modes `slots` et `editor-slots`.
+`PW_ARTIFACT_DIR`, s’il est défini et existe, reçoit les captures d’aperçu des modes `slots`, `editor-slots` et `moving-item`.
 
 ## Sauvegarde réelle et conflit entre deux copies
 

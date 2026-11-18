@@ -77,12 +77,41 @@ describe("rendered list reorder", () => {
     pointer(document, "pointermove", 208);
     expect(onCommit).not.toHaveBeenCalled();
     expect(handles[0].closest("li")).toHaveAttribute("data-list-move-source", "true");
-    expect(document.querySelector("[data-list-move-placeholder]")).not.toBeNull();
+    expect(document.querySelector("[data-list-move-placeholder],[data-list-move-ghost]")).toBeNull();
     expect(handles[0].closest("li")).toHaveAttribute("data-list-reorder-from", "0");
     pointer(document, "pointerup", 208);
     expect(onCommit).toHaveBeenCalledExactlyOnceWith("- blue\n- green\n- red", "- red\n- blue\n- green");
     fireEvent.mouseUp(handles[0]);
     expect(onClick).not.toHaveBeenCalled();
+  });
+  it("moves the original item with the pointer from its grab point and restores every presentation change", () => {
+    const onCommit = vi.fn();
+    const { container } = render(<MemoContent content={"- red\n- blue\n- green"} listReorder={{ pending: false, onCommit }} />);
+    const items = [...container.querySelectorAll<HTMLElement>("li[data-list-reorder-from]")];
+    const handle = items[0].querySelector("button")!;
+    items[0].style.setProperty("width", "90%", "important");
+    items[0].parentElement!.style.minHeight = "12px";
+    pointer(handle, "pointerdown", 110);
+    pointer(document, "pointermove", 118);
+    expect(items[0].style.translate).toBe("0px 8px");
+    expect(items[0].style.position).toBe("fixed");
+    pointer(document, "pointermove", 208);
+    expect(items[0].style.translate).toBe("0px 98px");
+    expect(items[1].style.translate).toBe("0px -32px");
+    expect(items[2].style.translate).toBe("0px -32px");
+    expect([...container.querySelectorAll("li[data-list-reorder-from]")]).toEqual(items);
+    expect(document.querySelector("[data-list-move-placeholder],[data-list-move-ghost]")).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    for (const item of items) expect(item.style.translate).toBe("");
+    expect(items[0].style.position).toBe("");
+    expect(items[0].style.top).toBe("");
+    expect(items[0].style.left).toBe("");
+    expect(items[0].style.width).toBe("90%");
+    expect(items[0].style.getPropertyPriority("width")).toBe("important");
+    expect(items[0].parentElement!.style.minHeight).toBe("12px");
+    expect(items[0].inert).not.toBe(true);
+    expect(onCommit).not.toHaveBeenCalled();
   });
   it("can cross an already opened gap to reach the following visible item", () => {
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
@@ -98,8 +127,8 @@ describe("rendered list reorder", () => {
     render(<MemoContent content={"- red\n- blue\n- green"} listReorder={{ pending: false, onCommit }} />);
     pointer(screen.getAllByRole("button", { name: "editor.reorder-list-item" })[0], "pointerdown", 110);
     pointer(document, "pointermove", 168);
-    pointer(document, "pointermove", 249);
-    pointer(document, "pointerup", 249);
+    pointer(document, "pointermove", 210);
+    pointer(document, "pointerup", 210);
     expect(onCommit).toHaveBeenCalledExactlyOnceWith("- blue\n- green\n- red", "- red\n- blue\n- green");
   });
 
